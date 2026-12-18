@@ -14,6 +14,7 @@ function quotedBody(targetId, comments, posts) {
       text: original.text,
       author: original.author,
       media: original.media,
+      links: Array.isArray(original.links) ? original.links : [],
       createdAt: original.contentCreatedAt ?? original.createdAt,
       metrics: original.metrics,
       liked: original.liked,

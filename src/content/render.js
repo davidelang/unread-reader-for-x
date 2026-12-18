@@ -4,6 +4,7 @@ import { combinedQuotesLabel, groupedThreadsLabel } from "../lib/statusLine.js";
 import { shouldBlockMiddleAutoscroll, statusClickUrl } from "../lib/statusClick.js";
 import { READER_VERSION } from "../lib/version.js";
 import { biggerAvatar, formatCount, isTallMedia, linkifyParts, safeMediaUrl, statusUrl } from "../lib/text.js";
+import { sanitizeLinks } from "../lib/links.js";
 import { formatClock, formatRelative } from "../lib/time.js";
 
 const SOURCE_LABEL = {
@@ -151,6 +152,48 @@ function renderText(doc, text, className) {
     }
   }
   return paragraph;
+}
+
+/**
+ * Link summaries below a post's text: destination domain and URL, bold title,
+ * and description / first lines when X attached a card. Links without card
+ * data show a compact strip with the resolved destination instead of t.co.
+ */
+function renderLinks(doc, rawLinks, imageUrl) {
+  const links = sanitizeLinks(rawLinks);
+  if (!links.length) return null;
+  const list = el(doc, "div", { class: "xfr-links" });
+  for (const link of links) {
+    const rich = Boolean(link.title || link.description);
+    const anchor = el(doc, "a", {
+      class: rich ? "xfr-link" : "xfr-link xfr-link-bare",
+      href: link.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      title: link.url,
+      "data-link-kind": link.kind || "link",
+    });
+    const image = link.image ? imageUrl(link.image) || link.image : null;
+    if (rich && image) {
+      anchor.append(el(doc, "img", { class: "xfr-link-image", src: image, alt: "", loading: "lazy" }));
+    }
+    const body = el(doc, "span", { class: "xfr-link-body" });
+    const site = link.domain || link.display;
+    if (rich) {
+      body.append(el(doc, "span", { class: "xfr-link-site", text: site }));
+      if (link.title) body.append(el(doc, "span", { class: "xfr-link-title", text: link.title }));
+      if (link.description) body.append(el(doc, "span", { class: "xfr-link-desc", text: link.description }));
+      if (link.display && link.display !== site && link.kind !== "article") {
+        body.append(el(doc, "span", { class: "xfr-link-url", text: link.display }));
+      }
+    } else {
+      body.append(el(doc, "span", { class: "xfr-link-site", text: "Link" }));
+      body.append(el(doc, "span", { class: "xfr-link-url", text: link.display || link.url }));
+    }
+    anchor.append(body);
+    list.append(anchor);
+  }
+  return list;
 }
 
 function heart(doc, filled) {
@@ -366,6 +409,10 @@ function renderQuoted(doc, quoted, targetId, state, handlers, imageUrl, abbrevia
   article.append(renderAuthor(doc, quoted.author, quoted.createdAt, state.now, imageUrl, quotedHref));
   bindStatusSurface(article, quotedHref);
   article.append(renderText(doc, quoted.text, showFull ? "xfr-text" : "xfr-text xfr-clamp"));
+  if (showFull) {
+    const quotedLinks = renderLinks(doc, quoted.links, imageUrl);
+    if (quotedLinks) article.append(quotedLinks);
+  }
   const media = renderMedia(doc, quoted.media, quoted.id, state, handlers, imageUrl, { thumbs: !showFull });
   if (media) article.append(media);
   if (abbreviated) {
@@ -405,6 +452,8 @@ function renderPostBody(doc, post, state, handlers, imageUrl, { includeQuote = t
   }
   block.append(renderAuthor(doc, post.author, post.contentCreatedAt || post.createdAt, state.now, imageUrl, href));
   block.append(renderText(doc, post.text));
+  const links = renderLinks(doc, post.links, imageUrl);
+  if (links) block.append(links);
   const media = renderMedia(doc, post.media, post.id, state, handlers, imageUrl);
   if (media) block.append(media);
   block.append(renderActions(doc, post, handlers, { disabled: state.loading }));

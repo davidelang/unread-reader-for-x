@@ -1,5 +1,6 @@
 import { parseTwitterDate, snowflakeToMs } from "./time.js";
 import { safeMediaUrl } from "./text.js";
+import { linksFromResult } from "./links.js";
 
 const MAX_QUOTE_DEPTH = 2;
 
@@ -137,6 +138,7 @@ function snapshotQuoted(post) {
     text: post.text,
     author: post.author,
     media: post.media,
+    links: Array.isArray(post.links) ? post.links : [],
     createdAt: post.contentCreatedAt ?? post.createdAt,
     metrics: post.metrics,
     liked: post.liked,
@@ -224,6 +226,15 @@ export function normalizeRawTweet(result, depth = 0) {
   }
   if (quotedPost?.id) quotedPostId = quotedPost.id;
 
+  const quotedIds = [
+    quotedPost?.id,
+    quotedPostId,
+    quotedFromLegacy,
+    quotedWrapperId,
+    ...(quotedPost?.aliasIds || []),
+  ];
+  const linked = linksFromResult(tweet, { text: textFromResult(tweet), quotedIds });
+
   return {
     id,
     sourceId: id,
@@ -231,7 +242,8 @@ export function normalizeRawTweet(result, depth = 0) {
     kind: isQuote && (quotedPostId || quotedPost) ? "quote" : "original",
     createdAt,
     contentCreatedAt: createdAt,
-    text: textFromResult(tweet),
+    text: linked.text,
+    links: linked.links,
     author: userFromResult(tweet),
     media: mediaFromResult(tweet),
     metrics: metricsFrom(legacy, tweet),
