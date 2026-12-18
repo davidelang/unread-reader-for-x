@@ -16,5 +16,5 @@
       "match": "Version\\s+(\\d+(?:\\.\\d+){0,3})"
     }
   ],
-  "comment": "This repo generates dist/manifest.json at build time; the source version lives in src/lib/version.js. manifestPaths names that source. See scripts/README.md."
+  "comment": "This repo generates dist/manifest.json at build time; the source version lives in src/lib/version.js. manifestPaths names that source. See README.md."
 }

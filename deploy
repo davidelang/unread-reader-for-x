@@ -8,22 +8,22 @@ awk 'p && /^XI7_NODE_EOF$/ { exit } p { print } /^XI7_NODE_EOF$/ { p = 1 }' "${B
 XI7_DIR="$XI7_DIR" node "$XI7_TMP" "$@"
 exit $?
 XI7_NODE_EOF
-// scripts/deploy-cws.sh — upload the built zip to the Chrome Web Store and (unless --draft)
+// ./deploy — upload the built zip to the Chrome Web Store and (unless --draft)
 // submit it for review, using the Chrome Web Store Publish API.
-// Generic: copy unchanged into any extension repo; per-repo settings live in cws.config.json.
+// Generic: copy unchanged into the top level of any extension repo; per-repo settings live in cws.config.json.
 // Secrets live only in env vars or ~/.config/cws-deploy/credentials.env, never in the repo.
 //
-// Usage: scripts/deploy-cws.sh [--zip <path>] [--draft] [--dry-run]
+// Usage: ./deploy [--zip <path>] [--draft] [--dry-run]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = process.env.XI7_DIR || path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(SCRIPT_DIR, "..");
+const ROOT = SCRIPT_DIR; // ./deploy lives at the repository root
 
 const USAGE = [
-  "Usage: scripts/deploy-cws.sh [--zip <path>] [--draft] [--dry-run]",
+  "Usage: ./deploy [--zip <path>] [--draft] [--dry-run]",
   "",
   "  --zip <path>   zip to upload (default: <zipName> from cws.config.json, else <repo>.zip)",
   "  --draft        upload only; do not submit for review",
@@ -33,7 +33,7 @@ const USAGE = [
   "~/.config/cws-deploy/credentials.env. Without them, prints manual upload instructions.",
 ].join("\n");
 
-function die(msg) { console.error("deploy-cws.sh: error: " + msg); process.exit(1); }
+function die(msg) { console.error("./deploy: error: " + msg); process.exit(1); }
 
 const opts = { zip: null, draft: false, dryRun: false };
 {
@@ -92,7 +92,7 @@ function zipVersion() {
 function manualInstructions(reason) {
   console.log("");
   console.log(reason);
-  console.log("  Zip ready for upload : " + zipPath + (fs.existsSync(zipPath) ? "" : "  (not built yet; run scripts/release.sh)"));
+  console.log("  Zip ready for upload : " + zipPath + (fs.existsSync(zipPath) ? "" : "  (not built yet; run ./build)"));
   const v = zipVersion();
   if (v) console.log("  Zip manifest version : " + v);
   console.log("  Developer Console    : " + consoleUrl);
@@ -105,7 +105,7 @@ function manualInstructions(reason) {
   console.log("  CWS_CLIENT_ID=...");
   console.log("  CWS_CLIENT_SECRET=...");
   console.log("  CWS_REFRESH_TOKEN=...");
-  console.log("See scripts/README.md for how to get these OAuth values.");
+  console.log("See README.md for how to get these OAuth values.");
 }
 
 const { creds, file } = loadCredentials();
@@ -121,7 +121,7 @@ if (opts.dryRun) {
   process.exit(0);
 }
 
-if (!fs.existsSync(zipPath)) die("zip not found: " + zipPath + " (run scripts/release.sh first)");
+if (!fs.existsSync(zipPath)) die("zip not found: " + zipPath + " (run ./build first)");
 if (!extensionId) die("no extensionId (set it in cws.config.json or CWS_EXTENSION_ID)");
 
 if (!creds) {

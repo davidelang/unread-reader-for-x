@@ -8,11 +8,11 @@ awk 'p && /^XI7_NODE_EOF$/ { exit } p { print } /^XI7_NODE_EOF$/ { p = 1 }' "${B
 XI7_DIR="$XI7_DIR" node "$XI7_TMP" "$@"
 exit $?
 XI7_NODE_EOF
-// scripts/release.sh — version bump, build, test, zip, commit and tag for a Chromium extension.
-// Generic: copy this file and scripts/deploy-cws.sh unchanged into any extension repo and add
-// a per-repo cws.config.json. See scripts/README.md.
+// ./build — version bump, build, test, zip, commit and tag for a Chromium extension.
+// Generic: copy this file and ./deploy unchanged into the top level of any extension repo and add
+// a per-repo cws.config.json. See README.md.
 //
-// Usage: scripts/release.sh [-T <version>] [--deploy] [--draft] [--dry-run] [--no-tag]
+// Usage: ./build [-T <version>] [--deploy] [--draft] [--dry-run] [--no-tag]
 //                           [--no-test] [--offline] [--force]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -21,10 +21,10 @@ import { fileURLToPath } from "node:url";
 import readline from "node:readline";
 
 const SCRIPT_DIR = process.env.XI7_DIR || path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(SCRIPT_DIR, "..");
+const ROOT = SCRIPT_DIR; // ./build lives at the repository root
 
 const USAGE = [
-  "Usage: scripts/release.sh [options]",
+  "Usage: ./build [options]",
   "",
   "  (no options)        bump the 3rd version number of the highest known version",
   "                      (local source, git v* tags, Chrome Web Store), build, test,",
@@ -33,7 +33,7 @@ const USAGE = [
   "                      than the highest known version, warn; asks on a terminal,",
   "                      otherwise refuses unless --force is given",
   "  --force             continue even if -T <version> is not newer (alias --force-version)",
-  "  --deploy            after tagging, run scripts/deploy-cws.sh on the built zip",
+  "  --deploy            after tagging, run ./deploy on the built zip",
   "  --draft             with --deploy: upload to the Chrome Web Store but do not submit",
   "  --dry-run           show the plan only; change nothing",
   "  --no-tag            commit the bump but do not create the git tag",
@@ -45,11 +45,11 @@ const USAGE = [
 ].join("\n");
 
 function die(msg, code = 1) {
-  console.error("release.sh: error: " + msg);
+  console.error("./build: error: " + msg);
   process.exit(code);
 }
 function warn(msg) {
-  console.error("release.sh: warning: " + msg);
+  console.error("./build: warning: " + msg);
 }
 function info(msg) {
   console.log(msg);
@@ -228,7 +228,7 @@ if (config.syncPackageJson !== false) {
 // ---------- git preflight ----------
 if (git(["rev-parse", "--is-inside-work-tree"]).status !== 0) die(ROOT + " is not a git repository");
 const top = gitOut(["rev-parse", "--show-toplevel"]);
-if (fs.realpathSync(top) !== fs.realpathSync(ROOT)) die("scripts/ must live at the repository root's scripts/ (found root " + top + ")");
+if (fs.realpathSync(top) !== fs.realpathSync(ROOT)) die("./build must live at the repository root (found root " + top + ")");
 const branch = gitOut(["rev-parse", "--abbrev-ref", "HEAD"]);
 const dirty = gitOut(["status", "--porcelain"]);
 if (dirty) die("working tree has uncommitted changes; commit or stash them first:\n" + dirty);
@@ -268,7 +268,7 @@ if (allTags.length) {
   candidates.push({ version: hi.version, source: hi.where + " " + hi.tag });
 }
 
-// Chrome Web Store credentials (same format as deploy-cws.sh).
+// Chrome Web Store credentials (same format as ./deploy).
 function loadCredentials() {
   const creds = { id: process.env.CWS_CLIENT_ID, secret: process.env.CWS_CLIENT_SECRET, refresh: process.env.CWS_REFRESH_TOKEN };
   const file = process.env.CWS_CREDENTIALS_FILE || path.join(process.env.HOME || "", ".config", "cws-deploy", "credentials.env");
@@ -386,7 +386,7 @@ info("  test                  : " + (opts.noTest ? "skipped (--no-test)" : scrip
 info("  zip                   : " + zipName + " from " + zipSourceDesc + ", manifest.json at zip root");
 info("  commit                : Release " + tagName);
 info("  tag                   : " + (opts.noTag ? "skipped (--no-tag)" : tagName + " (annotated)"));
-info("  deploy                : " + (opts.deploy ? "scripts/deploy-cws.sh" + (opts.draft ? " --draft" : "") : "no (pass --deploy)"));
+info("  deploy                : " + (opts.deploy ? "./deploy" + (opts.draft ? " --draft" : "") : "no (pass --deploy)"));
 
 async function confirmNotNewer() {
   if (!needsConfirm) return;
@@ -412,7 +412,7 @@ if (opts.dryRun) {
 const written = [];
 function restore() {
   for (const w of written) fs.writeFileSync(path.join(ROOT, w.path), w.before);
-  if (written.length) console.error("release.sh: restored version files");
+  if (written.length) console.error("./build: restored version files");
 }
 try {
   for (const e of filesToUpdate) {
@@ -444,17 +444,30 @@ try {
     else throw new Error("no manifest.json in " + (path.relative(ROOT, srcDir) || ".") + "; check distDir in cws.config.json");
   }
   fs.rmSync(zipPath, { force: true });
+  // Never ship release tooling, repo metadata, or development files, even if listed.
+  const zipExclude = [
+    "build", "deploy", "cws.config.json", "package.json", "package-lock.json",
+    ".git", ".git/*", ".gitignore", ".github", ".github/*", "node_modules", "node_modules/*",
+    "scripts", "scripts/*", "tests", "tests/*", "test", "test/*", "preview", "preview/*",
+    "credentials.env", "*.credentials.env", ".cws-deploy", ".cws-deploy/*", "*.zip", ".DS_Store",
+    ...(Array.isArray(config.zipExclude) ? config.zipExclude : []),
+  ];
+  const excludedTop = new Set(zipExclude.filter((e) => !e.includes("*") && !e.includes("/")));
   let zipArgs;
   if (Array.isArray(config.zipInclude) && config.zipInclude.length) {
-    for (const f of config.zipInclude) if (!fs.existsSync(path.join(srcDir, f))) throw new Error("zipInclude entry not found: " + f);
-    zipArgs = ["-r", "-q", zipPath, ...config.zipInclude];
+    const include = config.zipInclude.filter((f) => !excludedTop.has(String(f).replace(/^\.\//, "").replace(/\/$/, "")));
+    for (const f of include) if (!fs.existsSync(path.join(srcDir, f))) throw new Error("zipInclude entry not found: " + f);
+    if (!include.length) throw new Error("zipInclude is empty after removing release tooling");
+    zipArgs = ["-r", "-q", zipPath, ...include, "-x", ...zipExclude, ...zipExclude.map((e) => "*/" + e)];
   } else {
-    zipArgs = ["-r", "-q", zipPath, "."];
+    zipArgs = ["-r", "-q", zipPath, ".", "-x", ...zipExclude, ...zipExclude.map((e) => "*/" + e)];
   }
   const zr = run("zip", zipArgs, { cwd: srcDir });
   if (zr.status !== 0) throw new Error("zip failed: " + (zr.stderr || "").trim());
   const listing = run("unzip", ["-Z1", zipPath]).stdout.split("\n").map((s) => s.replace(/^\.\//, ""));
   if (!listing.includes("manifest.json")) throw new Error(zipName + " does not have manifest.json at its root");
+  const leaked = listing.filter((n) => n.split("/").some((part) => excludedTop.has(part)) || n.endsWith(".zip"));
+  if (leaked.length) throw new Error(zipName + " contains files that must not ship: " + leaked.join(", "));
   let ztext = run("unzip", ["-p", zipPath, "manifest.json"]).stdout;
   if (!ztext.trim()) ztext = run("unzip", ["-p", zipPath, "./manifest.json"]).stdout;
   const zmanifest = JSON.parse(ztext);
@@ -486,7 +499,7 @@ info("");
 info("To publish the source when ready:  git push origin " + branch + (opts.noTag ? "" : " --follow-tags"));
 
 if (opts.deploy) {
-  const args = [path.join(SCRIPT_DIR, "deploy-cws.sh"), "--zip", zipPath];
+  const args = [path.join(SCRIPT_DIR, "deploy"), "--zip", zipPath];
   if (opts.draft) args.push("--draft");
   const r = run(args[0], args.slice(1), { stdio: "inherit" });
   process.exit(r.status ?? 1);

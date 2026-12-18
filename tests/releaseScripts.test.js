@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const RELEASE = fs.readFileSync(path.join(repoRoot, "scripts/release.sh"), "utf8");
-const DEPLOY = fs.readFileSync(path.join(repoRoot, "scripts/deploy-cws.sh"), "utf8");
+const RELEASE = fs.readFileSync(path.join(repoRoot, "build"), "utf8");
+const DEPLOY = fs.readFileSync(path.join(repoRoot, "deploy"), "utf8");
 
 // Real Chrome Web Store "Details" HTML captured from
 // https://chromewebstore.google.com/detail/akpmkoogfhdjgnhbffleofkjeebldnfm on 2026-12-18.
@@ -45,9 +45,9 @@ function initGit(root) {
 // Fake repo shaped like Unread Reader for X: generated manifest from src/lib/version.js.
 function makeReaderRepo({ version = "1.4.1", storeHtml = CWS_SNIPPET } = {}) {
   const root = tmpdir("xfr-release-");
-  fs.mkdirSync(path.join(root, "scripts"));
-  fs.writeFileSync(path.join(root, "scripts/release.sh"), RELEASE, { mode: 0o755 });
-  fs.writeFileSync(path.join(root, "scripts/deploy-cws.sh"), DEPLOY, { mode: 0o755 });
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(root, "build"), RELEASE, { mode: 0o755 });
+  fs.writeFileSync(path.join(root, "deploy"), DEPLOY, { mode: 0o755 });
   write(root, ".gitignore", "node_modules/\ndist/\n*.zip\n");
   write(root, "src/lib/version.js", 'export const READER_VERSION = "' + version + '";\n');
   write(root, "src/popup/popup.html", '<p style="margin-top: 10px">Version ' + version + "</p>\n");
@@ -91,9 +91,9 @@ function makeReaderRepo({ version = "1.4.1", storeHtml = CWS_SNIPPET } = {}) {
 // Fake repo shaped like History Pruner for YouTube: root manifest, no build, zipInclude.
 function makeYoutubeRepo() {
   const root = tmpdir("yt-release-");
-  fs.mkdirSync(path.join(root, "scripts"));
-  fs.writeFileSync(path.join(root, "scripts/release.sh"), RELEASE, { mode: 0o755 });
-  fs.writeFileSync(path.join(root, "scripts/deploy-cws.sh"), DEPLOY, { mode: 0o755 });
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(root, "build"), RELEASE, { mode: 0o755 });
+  fs.writeFileSync(path.join(root, "deploy"), DEPLOY, { mode: 0o755 });
   write(root, ".gitignore", "*.zip\n");
   write(root, "manifest.json", JSON.stringify({ manifest_version: 3, name: "History Pruner for YouTube", version: "1.0.1" }, null, 2) + "\n");
   write(root, "package.json", JSON.stringify({ name: "history-pruner-for-youtube", version: "1.0.0", private: true, scripts: { test: "node --test tests/*.test.js" } }, null, 2) + "\n");
@@ -106,7 +106,7 @@ function makeYoutubeRepo() {
     zipName: "history-pruner-for-youtube.zip",
     distDir: ".",
     manifestPaths: ["manifest.json"],
-    zipInclude: ["manifest.json", "background.js", "icons"],
+    zipInclude: ["manifest.json", "background.js", "icons", "build", "deploy", "cws.config.json"],
   }, null, 2) + "\n");
   initGit(root);
   return root;
@@ -114,7 +114,7 @@ function makeYoutubeRepo() {
 
 function release(root, args = [], env = {}) {
   const home = tmpdir("xfr-home-");
-  const r = spawnSync(path.join(root, "scripts/release.sh"), args, {
+  const r = spawnSync(path.join(root, "build"), args, {
     cwd: root,
     encoding: "utf8",
     timeout: 120000,
@@ -291,19 +291,19 @@ test("-T not newer than the store version warns and refuses when non-interactive
   assert.equal(git(a.root, ["tag", "-l"]), "v1.4.4");
 });
 
-test("deploy-cws.sh --dry-run and missing credentials print the Developer Console URL", () => {
+test("./deploy --dry-run and missing credentials print the Developer Console URL", () => {
   const { root } = makeReaderRepo();
   const home = tmpdir("xfr-home-");
   const env = { ...process.env, HOME: home, CWS_CLIENT_ID: "", CWS_CLIENT_SECRET: "", CWS_REFRESH_TOKEN: "" };
   const url = "https://chrome.google.com/webstore/devconsole/pub-reader/akpmkoogfhdjgnhbffleofkjeebldnfm/edit/package";
-  const dry = spawnSync(path.join(root, "scripts/deploy-cws.sh"), ["--dry-run"], { cwd: root, encoding: "utf8", env });
+  const dry = spawnSync(path.join(root, "deploy"), ["--dry-run"], { cwd: root, encoding: "utf8", env });
   assert.equal(dry.status, 0, dry.stdout + dry.stderr);
   assert.ok(dry.stdout.includes(url), dry.stdout);
-  const missing = spawnSync(path.join(root, "scripts/deploy-cws.sh"), [], { cwd: root, encoding: "utf8", env });
+  const missing = spawnSync(path.join(root, "deploy"), [], { cwd: root, encoding: "utf8", env });
   // No zip built yet -> clear error; after building, missing credentials -> instructions, exit 0.
   assert.notEqual(missing.status, 0);
   assert.equal(release(root, ["--offline"]).status, 0);
-  const missing2 = spawnSync(path.join(root, "scripts/deploy-cws.sh"), [], { cwd: root, encoding: "utf8", env });
+  const missing2 = spawnSync(path.join(root, "deploy"), [], { cwd: root, encoding: "utf8", env });
   assert.equal(missing2.status, 0, missing2.stdout + missing2.stderr);
   assert.ok(missing2.stdout.includes(url), missing2.stdout);
   assert.match(missing2.stdout, /credentials are not configured/);
@@ -329,12 +329,24 @@ test("works generically for a YouTube-pruner-style repo with root manifest and z
   const names = zipList(zip);
   assert.ok(names.includes("manifest.json"), names.join(","));
   assert.ok(names.includes("icons/icon16.png"), names.join(","));
-  assert.ok(!names.some((n) => n.startsWith("tests/") || n.startsWith("scripts/") || n.startsWith("cws.config")), names.join(","));
+  assert.ok(!names.some((n) => n.startsWith("tests/") || n.startsWith("scripts/") || n.startsWith("cws.config") || n === "build" || n === "deploy" || n === "package.json"), names.join(","));
+
+  // Root-zip mode without zipInclude must also leave the release tooling out.
+  const root2 = makeYoutubeRepo();
+  const cfg = readJson(root2, "cws.config.json");
+  delete cfg.zipInclude;
+  write(root2, "cws.config.json", JSON.stringify(cfg, null, 2) + "\n");
+  git(root2, ["commit", "-q", "-am", "drop zipInclude"]);
+  const r2 = release(root2, ["--offline"]);
+  assert.equal(r2.status, 0, r2.all);
+  const names2 = zipList(path.join(root2, "history-pruner-for-youtube.zip"));
+  assert.ok(names2.includes("manifest.json") && names2.includes("background.js"), names2.join(","));
+  assert.ok(!names2.some((n) => ["build", "deploy", "cws.config.json", "package.json"].includes(n) || n.startsWith("tests/") || n.startsWith(".git")), names2.join(","));
   assert.equal(zipManifestVersion(zip), "1.0.2");
   assert.equal(git(root, ["tag", "-l"]), "v1.0.2");
 
   const home = tmpdir("yt-home-");
-  const dry = spawnSync(path.join(root, "scripts/deploy-cws.sh"), ["--dry-run"], { cwd: root, encoding: "utf8", env: { ...process.env, HOME: home } });
+  const dry = spawnSync(path.join(root, "deploy"), ["--dry-run"], { cwd: root, encoding: "utf8", env: { ...process.env, HOME: home } });
   assert.equal(dry.status, 0);
   assert.ok(dry.stdout.includes("https://chrome.google.com/webstore/devconsole/pub-youtube/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/edit/package"), dry.stdout);
 });
@@ -349,4 +361,25 @@ test("failed tests restore the version files and create no commit or tag", () =>
   assert.notEqual(r.status, 0);
   assert.match(r.err, /npm test failed/);
   assert.deepEqual(snapshot(root), before);
+});
+
+test("top-level ./build and ./deploy start with #!/usr/bin/env bash and are executable (100755)", () => {
+  for (const name of ["build", "deploy"]) {
+    const file = path.join(repoRoot, name);
+    assert.ok(fs.readFileSync(file, "utf8").startsWith("#!/usr/bin/env bash\n"), name + " lacks #!/usr/bin/env bash");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o755, name + " is not 0755");
+    const mode = spawnSync("git", ["ls-files", "-s", name], { cwd: repoRoot, encoding: "utf8" }).stdout.split(" ")[0];
+    assert.equal(mode, "100755", name + " git mode " + mode);
+  }
+  assert.ok(!fs.existsSync(path.join(repoRoot, "scripts/release.sh")));
+  assert.ok(!fs.existsSync(path.join(repoRoot, "scripts/deploy-cws.sh")));
+  assert.ok(fs.existsSync(path.join(repoRoot, "scripts/build.js")));
+});
+
+test("./build --deploy invokes the top-level ./deploy", () => {
+  const { root } = makeReaderRepo();
+  const r = release(root, ["--deploy", "--draft", "--offline"]);
+  assert.equal(r.status, 0, r.all);
+  assert.match(r.out, /deploy\s+: \.\/deploy --draft/);
+  assert.match(r.out, /credentials are not configured/);
 });
