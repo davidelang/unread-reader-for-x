@@ -74,3 +74,17 @@ X rotates GraphQL query ids. The extension prefers a request captured from x.com
 - **Like or reply fails.** Use Like or Reply once on the native site so the reader can capture those mutations, or click **Scan X scripts**.
 - **Seen posts disappeared after 5 days.** That is the retention window. Raise **Remember seen** if you want them kept longer. Clearing site data for x.com deletes the local store.
 - **The Reader button is missing.** It only appears on `x.com/home`.
+
+## Release & deploy
+
+`scripts/release.sh` bumps the version, builds, tests, zips, commits `Release vX.Y.Z`, and creates the annotated tag `vX.Y.Z`. It never pushes; it prints the `git push origin master --follow-tags` command to run when ready.
+
+```
+scripts/release.sh                 # bump the 3rd number past the highest known version (e.g. 1.4.1 -> 1.4.2)
+scripts/release.sh -T 1.5.0        # use this version instead
+scripts/release.sh --dry-run       # show the plan, change nothing
+scripts/release.sh --deploy        # also upload to the Chrome Web Store and submit for review
+scripts/deploy-cws.sh [--draft]    # upload the built zip (draft = upload only)
+```
+
+The new version is always based on the highest of the local version, git `v*` tags (local and on origin), and the Chrome Web Store version, so releases from different machines don't collide. See [scripts/README.md](scripts/README.md) for all options, Chrome Web Store API credentials, and how other extension repos reuse the same scripts with their own `cws.config.json`.

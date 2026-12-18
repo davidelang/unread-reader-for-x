@@ -3,6 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import { renderReader } from "../src/content/render.js";
 import { post, quotedSnapshot } from "./helpers.js";
+import { READER_VERSION } from "../src/lib/version.js";
 
 function mount(state, handlers = {}) {
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
@@ -91,7 +92,7 @@ test("reader renders comments before an abbreviated quoted post and bounds tall 
   assert.equal(root.querySelector("h1").textContent, "Following · Recent");
   assert.equal(root.querySelector(".xfr-eyebrow").textContent, "UNREAD READER");
   assert.equal(root.getAttribute("aria-label"), "Unread Reader for X");
-  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, "1.4.1");
+  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, READER_VERSION);
   assert.match(root.querySelector(".xfr-status").textContent, /Combined 2 quotes into 1 group/);
   const image = root.querySelector('[data-post-id="a"] .xfr-figure img');
   assert.equal(image.getAttribute("width"), "800");

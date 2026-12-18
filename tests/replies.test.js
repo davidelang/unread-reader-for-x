@@ -21,6 +21,7 @@ import {
 } from "../src/lib/signatures.js";
 import { renderReader, updateReplyCounter } from "../src/content/render.js";
 import { post } from "./helpers.js";
+import { READER_VERSION } from "../src/lib/version.js";
 
 const signature = { queryId: "qid", features: { view_counts_everywhere_api_enabled: true } };
 
@@ -134,7 +135,7 @@ test("the composer counter updates past 280 without blocking input or rebuilding
   assert.equal(box.getAttribute("maxlength"), null);
   assert.equal(count.textContent, "2/280");
   assert.equal(root.querySelector('[data-connection-value="note"]').textContent, "built-in fallback");
-  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, "1.4.1");
+  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, READER_VERSION);
 
   const long = "x".repeat(340);
   box.value = long;

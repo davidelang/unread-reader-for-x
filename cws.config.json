@@ -1,0 +1,20 @@
+{
+  "publisherId": "80a4d0b6-17bc-4d94-88fc-0832c1537405",
+  "extensionId": "akpmkoogfhdjgnhbffleofkjeebldnfm",
+  "zipName": "unread-reader-for-x.zip",
+  "distDir": "dist",
+  "manifestPaths": [
+    "src/lib/version.js"
+  ],
+  "versionFiles": [
+    {
+      "path": "src/lib/version.js",
+      "match": "READER_VERSION\\s*=\\s*\"([^\"]+)\""
+    },
+    {
+      "path": "src/popup/popup.html",
+      "match": "Version\\s+(\\d+(?:\\.\\d+){0,3})"
+    }
+  ],
+  "comment": "This repo generates dist/manifest.json at build time; the source version lives in src/lib/version.js. manifestPaths names that source. See scripts/README.md."
+}

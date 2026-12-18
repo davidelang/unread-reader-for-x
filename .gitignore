@@ -7,3 +7,6 @@ coverage/
 .tmp/
 tmp/
 preview/screenshot.png
+credentials.env
+*.credentials.env
+.cws-deploy/
