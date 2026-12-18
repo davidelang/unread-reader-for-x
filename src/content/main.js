@@ -39,6 +39,12 @@ import {
   VIEW_FOLLOWING_RELEVANT,
   VIEW_FOR_YOU,
 } from "../lib/views.js";
+import {
+  clearSession,
+  loadSession,
+  saveSession,
+  sessionStorageOrNull,
+} from "../lib/sessionState.js";
 import { pruneStore } from "../storage/applyRetention.js";
 import { createIdbStore, openReaderDb } from "../storage/idb.js";
 import { createMemoryStore } from "../storage/memoryStore.js";
@@ -52,6 +58,7 @@ import { patchLikeButtons, patchQuietChrome, quietChromeKey, renderReader, updat
 
 const state = {
   open: false,
+  restoring: false,
   home: false,
   settings: normalizeSettings({}),
   signatures: {},
@@ -141,6 +148,7 @@ export function start() {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("blur", handleWindowBlur);
   window.addEventListener("focus", handleWindowFocus);
+  window.addEventListener("pagehide", handlePageHide);
   const boot = () => {
     void init();
   };
@@ -170,7 +178,13 @@ async function init() {
     /* a failed prune should not block the reader */
   }
   syncPath();
-  if (state.home && sessionStorage.getItem("xfr-open") === "1") openReader();
+  let wasOpen = false;
+  try {
+    wasOpen = sessionStorage.getItem("xfr-open") === "1";
+  } catch {
+    /* private mode can refuse session storage */
+  }
+  if (state.home && wasOpen) await openReader({ restore: true });
   window.setInterval(syncPath, 1000);
 }
 
@@ -393,6 +407,7 @@ export function pinFeedScroll(reason) {
 export function handleVisibilityChange() {
   if (document.visibilityState === "hidden") {
     rememberFeedScroll();
+    saveReaderSession();
     logScroll(feedSnapshot("visibility", "hidden"));
     return;
   }
@@ -401,6 +416,7 @@ export function handleVisibilityChange() {
 
 export function handleWindowBlur() {
   rememberFeedScroll();
+  saveReaderSession();
   logScroll(feedSnapshot("blur", "hidden"));
 }
 
@@ -412,6 +428,27 @@ export function handleWindowFocus() {
  * The 1s path check closes the reader off /home and updates the toggle.
  * It must not paint the feed.
  */
+export function handlePageHide() {
+  rememberFeedScroll();
+  saveReaderSession();
+}
+
+function currentScrollTop() {
+  const feed = feedNode();
+  if (feed) return feed.scrollTop;
+  return Number.isFinite(state.pinnedScroll) ? state.pinnedScroll : null;
+}
+
+/** Remember this tab's reader mode and loaded session. Per tab, never throws. */
+function saveReaderSession() {
+  if (!state.open || state.restoring) return;
+  saveSession(sessionStorageOrNull(), state, { scrollTop: currentScrollTop() });
+}
+
+function clearReaderSession() {
+  clearSession(sessionStorageOrNull());
+}
+
 function syncPath() {
   const home = isHomePath(window.location.pathname);
   state.home = home;
@@ -419,7 +456,7 @@ function syncPath() {
   else updateToggle();
 }
 
-function openReader() {
+async function openReader({ restore = false } = {}) {
   if (!isHomePath(window.location.pathname)) {
     closeReader();
     return;
@@ -434,6 +471,23 @@ function openReader() {
   document.documentElement.classList.add("xfr-lock");
   ensureRoot();
   refreshCsrf();
+  // After a reload or discard/restore of this tab, continue the session this
+  // tab saved instead of re-reading X's Home tabs, which may not be rendered
+  // yet and would fall back to Following · Recent with an empty list.
+  const saved = restore ? loadSession(sessionStorageOrNull()) : null;
+  if (saved) {
+    state.restoring = true;
+    try {
+      await restoreSavedSession(saved);
+    } finally {
+      state.restoring = false;
+    }
+    if (!state.open) return;
+    render("restore");
+    restoreScrollTop(saved.scrollTop);
+    saveReaderSession();
+    return;
+  }
   const domView = inspectHomeDom(document);
   const nextView = resolveHomeView({
     tab: domView.tab,
@@ -454,6 +508,75 @@ function openReader() {
   render();
 }
 
+function displayOrder() {
+  if (isRankedView(state.view)) return state.rankedOrder || "ranked";
+  return state.settings.sortOrder;
+}
+
+/**
+ * Put back the mode and loaded session saved by this tab. Posts that another
+ * tab (or a later pull) marked seen in IndexedDB meanwhile are dropped, the
+ * same way a fresh pull would drop them. The mode never changes here.
+ */
+async function restoreSavedSession(saved) {
+  resetLoadedSession();
+  state.view = saved.view;
+  state.rankedOrder = saved.rankedOrder;
+  state.floor = saved.floor;
+  state.until = saved.until;
+  state.batchId = saved.batchId;
+  state.bottomCursor = saved.bottomCursor;
+  state.caughtUp = saved.caughtUp;
+  state.droppedCount = saved.droppedCount;
+  state.statusText = saved.statusText;
+  state.errorText = "";
+  state.loading = false;
+  state.expandedQuotes = { ...saved.expandedQuotes };
+  state.expandedMedia = { ...saved.expandedMedia };
+  state.sessionPriorSeenIds = saved.sessionPriorSeenIds;
+  state.posts = saved.posts;
+  state.items = [];
+  if (!saved.postsIncluded) {
+    if (state.posts.length === 0 && saved.batchId) {
+      state.statusText = "This tab's loaded posts could not be kept across the reload. Pull or load again to continue.";
+    }
+    return;
+  }
+  if (!state.posts.length || !state.batchId) return;
+  let seenRecords = [];
+  try {
+    seenRecords = state.store ? await state.store.allSeen() : [];
+  } catch {
+    seenRecords = [];
+  }
+  const now = Date.now();
+  const prior = new Set(state.sessionPriorSeenIds || []);
+  for (const id of priorSeenIdSet(seenRecords, state.batchId, now, state.settings.retentionDays)) prior.add(id);
+  state.sessionPriorSeenIds = prior;
+  const result = extendLoadedTimeline({
+    existingPosts: [],
+    addedPosts: state.posts,
+    seenRecords,
+    batchId: state.batchId,
+    priorSeenIds: prior,
+    order: displayOrder(),
+    now,
+    retentionDays: state.settings.retentionDays,
+  });
+  const droppedIds = new Set(result.dropped.map((entry) => String(entry.post?.id)));
+  state.posts = droppedIds.size ? state.posts.filter((post) => !droppedIds.has(String(post.id))) : state.posts;
+  state.items = result.items;
+  if (result.dropped.length) state.droppedCount += result.dropped.length;
+}
+
+function restoreScrollTop(scrollTop) {
+  if (!Number.isFinite(scrollTop) || scrollTop <= 0) return;
+  const feed = feedNode();
+  if (!feed) return;
+  feed.scrollTop = scrollTop;
+  state.pinnedScroll = feed.scrollTop;
+}
+
 function resetLoadedSession() {
   state.posts = [];
   state.items = [];
@@ -472,11 +595,13 @@ function resetLoadedSession() {
 function closeReader() {
   clearActivePin();
   state.open = false;
+  state.restoring = false;
   try {
     sessionStorage.removeItem("xfr-open");
   } catch {
     /* ignore */
   }
+  clearReaderSession();
   document.documentElement.classList.remove("xfr-lock");
   document.getElementById("xfr-root")?.remove();
   updateToggle();
@@ -598,6 +723,32 @@ export function closeReaderForTest() {
   closeReader();
 }
 
+export function openReaderForTest(options) {
+  return openReader(options);
+}
+
+export function saveReaderSessionForTest() {
+  saveReaderSession();
+}
+
+/** What this tab would boot with after a reload: sessionStorage survives. */
+export function readerStateForTest() {
+  return {
+    open: state.open,
+    view: state.view,
+    rankedOrder: state.rankedOrder,
+    posts: state.posts,
+    items: state.items,
+    floor: state.floor,
+    until: state.until,
+    batchId: state.batchId,
+    bottomCursor: state.bottomCursor,
+    caughtUp: state.caughtUp,
+    droppedCount: state.droppedCount,
+    statusText: state.statusText,
+  };
+}
+
 /** The successful Pull unread render starts the new batch at the top. */
 export function finishPullScrollForTest() {
   state.scrollToTop = true;
@@ -608,6 +759,7 @@ function render(reason = "render") {
   paintCount += 1;
   updateToggle();
   if (!state.open) return;
+  if (!state.restoring) saveReaderSession();
   const jumpTop = Boolean(state.scrollToTop);
   state.scrollToTop = false;
   const root = ensureRoot();
