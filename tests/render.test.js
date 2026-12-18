@@ -138,7 +138,7 @@ test("reader renders comments before an abbreviated quoted post and bounds tall 
   assert.equal(root.querySelector(".xfr-feed").querySelector(".xfr-older"), null);
 });
 
-test("About uses a circled question mark and opens the 1.4.1 panel", () => {
+test("About uses a circled question mark and opens the versioned panel", () => {
   const wide = mount(baseState({ sidebar: "wide" }));
   const summary = wide.root.querySelector(".xfr-about summary");
   assert.equal(summary.getAttribute("aria-label"), "About");
@@ -149,7 +149,7 @@ test("About uses a circled question mark and opens the 1.4.1 panel", () => {
   summary.click();
   assert.equal(wide.root.querySelector(".xfr-about").open, true);
   const panel = wide.root.querySelector(".xfr-about-body");
-  assert.match(panel.textContent, /Unread Reader for X 1\.4\.1/);
+  assert.ok(panel.textContent.includes(`Unread Reader for X ${READER_VERSION}`));
   assert.match(panel.textContent, /Independent open-source extension, not affiliated with X Corp\./);
   assert.match(panel.textContent, /PayPal keeps \$0\.51 of a \$1 donation/);
   assert.match(panel.textContent, /david@lang\.hm/);
