@@ -1,6 +1,6 @@
 {
   "name": "unread-reader-for-x",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
   "description": "Unread Reader for X: oldest-first unread batches, grouping, and ranked +50. Independent, not affiliated with X Corp.",

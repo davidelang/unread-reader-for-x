@@ -621,6 +621,7 @@ function renderAbout(doc, state) {
     el(doc, "p", { class: "xfr-about-title", text: `Unread Reader for X ${READER_VERSION}` }),
     el(doc, "p", { text: "Independent open-source extension, not affiliated with X Corp." }),
     el(doc, "p", { class: "xfr-side-label", text: "Source" }),
+    externalLink(doc, "https://unread-reader-for-x.lang.hm/", "unread-reader-for-x.lang.hm"),
     externalLink(doc, "https://github.com/davidelang/unread-reader-for-x", "github.com/davidelang/unread-reader-for-x"),
     el(doc, "p", { class: "xfr-side-label", text: "Support / Optional Tips" }),
     el(doc, "p", { text: "Voluntary tips to the author, not Google." }),
@@ -633,7 +634,7 @@ function renderAbout(doc, state) {
     }),
     externalLink(
       doc,
-      "https://github.com/davidelang/unread-reader-for-x/blob/master/PRIVACY.md",
+      "https://unread-reader-for-x.lang.hm/privacy/",
       "Privacy policy",
     ),
   ]);

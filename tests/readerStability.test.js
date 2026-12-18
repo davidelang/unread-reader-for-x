@@ -25,7 +25,7 @@ test("combined quote status names the quotes and the groups", () => {
 
 test("diagnostics report keeps version, counts, and scroll events, and drops secrets", () => {
   const report = buildDiagnosticsReport({
-    version: "1.4",
+    version: "1.4.1",
     sortOrder: "oldest",
     itemCount: 12,
     postCount: 20,
@@ -41,7 +41,7 @@ test("diagnostics report keeps version, counts, and scroll events, and drops sec
       { at: "2026-12-17T10:00:01.000Z", reason: "pull", anchorId: null, before: 0, after: 0, scrollHeight: 100, clientHeight: 90 },
     ],
   });
-  assert.match(report, /Unread Reader for X 1\.4/);
+  assert.match(report, /Unread Reader for X 1\.4\.1/);
   assert.match(report, /Sort: oldest/);
   assert.match(report, /Items: 12/);
   assert.match(report, /scrollTop: 640/);

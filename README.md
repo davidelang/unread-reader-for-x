@@ -4,11 +4,11 @@ Unread Reader for X is a Manifest V3 extension for the signed-in home timeline o
 
 **Independent project, not affiliated with X Corp.**
 
-Source: [github.com/davidelang/unread-reader-for-x](https://github.com/davidelang/unread-reader-for-x).
+Site: [unread-reader-for-x.lang.hm](https://unread-reader-for-x.lang.hm/). Source: [github.com/davidelang/unread-reader-for-x](https://github.com/davidelang/unread-reader-for-x).
 
-On Following (Recent) it pulls an oldest-first unread batch back to your caught-up time, then moves that marker forward. Quotes of the same post, same-author threads, and cross-author reply conversations each become one card. Seen post ids are shared across For you, Following · Recent, and Following · Relevant, so a post you already read in one view is left out of the others. For you and Following · Relevant use **+50** to load the next 50 unseen posts and do not move the Following watermark.
+On Following (Recent) it pulls an oldest-first unread batch back to your caught-up time, then moves that marker forward. **Grouping multiple quote-replies to the same post** puts every reaction in one card, so you read the quoted post once. Same-author threads and cross-author reply conversations each become one card too. Seen post ids are shared across For you, Following · Recent, and Following · Relevant, so a post you already read in one view is left out of the others. For you and Following · Relevant use **+50** to load the next 50 unseen posts and do not move the Following watermark.
 
-Seen ids, the watermark, and preferences stay in this browser. See [PRIVACY.md](PRIVACY.md).
+Seen ids, the watermark, and preferences stay in this browser. Privacy: [unread-reader-for-x.lang.hm/privacy](https://unread-reader-for-x.lang.hm/privacy/) and [PRIVACY.md](PRIVACY.md). The GitHub copy is [PRIVACY.md on master](https://github.com/davidelang/unread-reader-for-x/blob/master/PRIVACY.md).
 
 ## Optional tips
 
@@ -48,9 +48,9 @@ Opening it detects the tab you are on: **For you**, **Following · Recent**, or 
 
 **Oldest first** is the default. The button switches to newest first on Following · Recent, and cycles Ranked / Oldest / Newest on the ranked feeds. Inside a quote group, comments follow that order and the quoted post stays underneath. Inside a thread or conversation, the parts stay oldest-to-newest.
 
-**Remember seen** keeps post ids for 5 days by default (1–14 days). The store name is unchanged from earlier builds, so an upgrade keeps the ids and settings you already have. Plain reposts of a post you already saw are dropped.
+**Remember seen** keeps post ids for 5 days by default (1–14 days) in the IndexedDB database `unread-reader-for-x`. Preferences stay in `chrome.storage.local`. Plain reposts of a post you already saw are dropped.
 
-Several quotes of one post become one item. A same-author chain is **Thread · N posts**. A reply to someone else’s post that is also on screen is **Conversation · N posts**. Each part keeps its own author, time, Open, Like, and Reply.
+**Grouping multiple quote-replies to the same post** shows all of those reactions together, with the quoted post written once underneath. A same-author chain is **Thread · N posts**. A reply to someone else’s post that is also on screen is **Conversation · N posts**. Each part keeps its own author, time, Open, Like, and Reply.
 
 Inline replies can run past 280 characters. Past that, the reader sends `CreateNoteTweet` instead of `CreateTweet`. The draft stays if X rejects it.
 

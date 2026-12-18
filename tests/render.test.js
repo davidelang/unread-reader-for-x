@@ -91,7 +91,7 @@ test("reader renders comments before an abbreviated quoted post and bounds tall 
   assert.equal(root.querySelector("h1").textContent, "Following · Recent");
   assert.equal(root.querySelector(".xfr-eyebrow").textContent, "UNREAD READER");
   assert.equal(root.getAttribute("aria-label"), "Unread Reader for X");
-  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, "1.4");
+  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, "1.4.1");
   assert.match(root.querySelector(".xfr-status").textContent, /Combined 2 quotes into 1 group/);
   const image = root.querySelector('[data-post-id="a"] .xfr-figure img');
   assert.equal(image.getAttribute("width"), "800");
@@ -137,7 +137,7 @@ test("reader renders comments before an abbreviated quoted post and bounds tall 
   assert.equal(root.querySelector(".xfr-feed").querySelector(".xfr-older"), null);
 });
 
-test("About uses a circled question mark and opens the 1.4 panel", () => {
+test("About uses a circled question mark and opens the 1.4.1 panel", () => {
   const wide = mount(baseState({ sidebar: "wide" }));
   const summary = wide.root.querySelector(".xfr-about summary");
   assert.equal(summary.getAttribute("aria-label"), "About");
@@ -148,15 +148,16 @@ test("About uses a circled question mark and opens the 1.4 panel", () => {
   summary.click();
   assert.equal(wide.root.querySelector(".xfr-about").open, true);
   const panel = wide.root.querySelector(".xfr-about-body");
-  assert.match(panel.textContent, /Unread Reader for X 1\.4/);
+  assert.match(panel.textContent, /Unread Reader for X 1\.4\.1/);
   assert.match(panel.textContent, /Independent open-source extension, not affiliated with X Corp\./);
   assert.match(panel.textContent, /PayPal keeps \$0\.51 of a \$1 donation/);
   assert.match(panel.textContent, /david@lang\.hm/);
   assert.match(panel.textContent, /I don't need your data, I don't want your data/);
+  const site = panel.querySelector('a[href="https://unread-reader-for-x.lang.hm/"]');
   const github = panel.querySelector('a[href="https://github.com/davidelang/unread-reader-for-x"]');
   const paypal = panel.querySelector('a[href="https://paypal.me/todlang"]');
-  const privacy = panel.querySelector('a[href="https://github.com/davidelang/unread-reader-for-x/blob/master/PRIVACY.md"]');
-  for (const link of [github, paypal, privacy]) {
+  const privacy = panel.querySelector('a[href="https://unread-reader-for-x.lang.hm/privacy/"]');
+  for (const link of [site, github, paypal, privacy]) {
     assert.equal(link.getAttribute("target"), "_blank");
     assert.equal(link.getAttribute("rel"), "noopener noreferrer");
   }

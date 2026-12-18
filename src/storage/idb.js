@@ -1,4 +1,4 @@
-const DB_NAME = "x-following-reader";
+const DB_NAME = "unread-reader-for-x";
 const DB_VERSION = 1;
 
 /**

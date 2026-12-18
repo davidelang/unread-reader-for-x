@@ -134,7 +134,7 @@ test("the composer counter updates past 280 without blocking input or rebuilding
   assert.equal(box.getAttribute("maxlength"), null);
   assert.equal(count.textContent, "2/280");
   assert.equal(root.querySelector('[data-connection-value="note"]').textContent, "built-in fallback");
-  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, "1.4");
+  assert.equal(root.querySelector('[data-connection-value="version"]').textContent, "1.4.1");
 
   const long = "x".repeat(340);
   box.value = long;

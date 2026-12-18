@@ -1,1 +1,1 @@
-export const READER_VERSION = "1.4";
+export const READER_VERSION = "1.4.1";
