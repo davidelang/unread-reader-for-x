@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.zip
+*.log
+.DS_Store
+coverage/
+.tmp/
+tmp/
+preview/screenshot.png
