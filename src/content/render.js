@@ -633,7 +633,7 @@ function renderAbout(doc, state) {
     }),
     externalLink(
       doc,
-      "https://github.com/davidelang/unread-reader-for-x/blob/main/PRIVACY.md",
+      "https://github.com/davidelang/unread-reader-for-x/blob/master/PRIVACY.md",
       "Privacy policy",
     ),
   ]);

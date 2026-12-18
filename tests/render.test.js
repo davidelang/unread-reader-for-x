@@ -155,7 +155,7 @@ test("About uses a circled question mark and opens the 1.4 panel", () => {
   assert.match(panel.textContent, /I don't need your data, I don't want your data/);
   const github = panel.querySelector('a[href="https://github.com/davidelang/unread-reader-for-x"]');
   const paypal = panel.querySelector('a[href="https://paypal.me/todlang"]');
-  const privacy = panel.querySelector('a[href="https://github.com/davidelang/unread-reader-for-x/blob/main/PRIVACY.md"]');
+  const privacy = panel.querySelector('a[href="https://github.com/davidelang/unread-reader-for-x/blob/master/PRIVACY.md"]');
   for (const link of [github, paypal, privacy]) {
     assert.equal(link.getAttribute("target"), "_blank");
     assert.equal(link.getAttribute("rel"), "noopener noreferrer");
