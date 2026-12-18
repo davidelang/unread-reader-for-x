@@ -277,7 +277,8 @@ function loadCredentials() {
       const m = /^\s*(?:export\s+)?(CWS_CLIENT_ID|CWS_CLIENT_SECRET|CWS_REFRESH_TOKEN)\s*=\s*(.*?)\s*$/.exec(line);
       if (!m) continue;
       let val = m[2];
-      if (/^(["']).*\1$/.test(val)) val = val.slice(1, -1);
+      if (val.length >= 2 && val[0] === "'" && val[val.length - 1] === "'") val = val.slice(1, -1).split("'\\''").join("'");
+      else if (/^(["']).*\1$/.test(val)) val = val.slice(1, -1);
       const key = { CWS_CLIENT_ID: "id", CWS_CLIENT_SECRET: "secret", CWS_REFRESH_TOKEN: "refresh" }[m[1]];
       if (!creds[key]) creds[key] = val;
     }
@@ -446,7 +447,7 @@ try {
   fs.rmSync(zipPath, { force: true });
   // Never ship release tooling, repo metadata, or development files, even if listed.
   const zipExclude = [
-    "build", "deploy", "cws.config.json", "package.json", "package-lock.json",
+    "build", "deploy", "cws-login", "cws.config.json", "package.json", "package-lock.json",
     ".git", ".git/*", ".gitignore", ".github", ".github/*", "node_modules", "node_modules/*",
     "scripts", "scripts/*", "tests", "tests/*", "test", "test/*", "preview", "preview/*",
     "credentials.env", "*.credentials.env", ".cws-deploy", ".cws-deploy/*", "*.zip", ".DS_Store",

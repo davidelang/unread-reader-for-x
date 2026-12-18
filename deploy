@@ -30,7 +30,9 @@ const USAGE = [
   "  --dry-run      show what would be uploaded and where; contact nothing",
   "",
   "Credentials: CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN in the environment or in",
-  "~/.config/cws-deploy/credentials.env. Without them, prints manual upload instructions.",
+  "~/.config/cws-deploy/credentials.env, written by ./cws-login.",
+  "If you are not logged in (or the saved login expired), ./deploy runs ./cws-login",
+  "when run from a terminal, then continues with the upload.",
 ].join("\n");
 
 function die(msg) { console.error("./deploy: error: " + msg); process.exit(1); }
@@ -75,7 +77,8 @@ function loadCredentials() {
       const m = /^\s*(?:export\s+)?(CWS_CLIENT_ID|CWS_CLIENT_SECRET|CWS_REFRESH_TOKEN)\s*=\s*(.*?)\s*$/.exec(line);
       if (!m) continue;
       let val = m[2];
-      if (/^(["']).*\1$/.test(val)) val = val.slice(1, -1);
+      if (val.length >= 2 && val[0] === "'" && val[val.length - 1] === "'") val = val.slice(1, -1).split("'\\''").join("'");
+      else if (/^(["']).*\1$/.test(val)) val = val.slice(1, -1);
       const key = { CWS_CLIENT_ID: "id", CWS_CLIENT_SECRET: "secret", CWS_REFRESH_TOKEN: "refresh" }[m[1]];
       if (!creds[key]) creds[key] = val;
     }
@@ -89,26 +92,23 @@ function zipVersion() {
   try { return JSON.parse(r.stdout).version; } catch { return null; }
 }
 
-function manualInstructions(reason) {
-  console.log("");
-  console.log(reason);
-  console.log("  Zip ready for upload : " + zipPath + (fs.existsSync(zipPath) ? "" : "  (not built yet; run ./build)"));
-  const v = zipVersion();
-  if (v) console.log("  Zip manifest version : " + v);
-  console.log("  Developer Console    : " + consoleUrl);
-  console.log("");
-  console.log("Manual upload: open the Developer Console link, choose Package > Upload new package,");
-  console.log("pick the zip, then click Submit for review.");
-  console.log("");
-  console.log("For one-command API upload/publish, create ~/.config/cws-deploy/credentials.env");
-  console.log("(chmod 600) containing:");
-  console.log("  CWS_CLIENT_ID=...");
-  console.log("  CWS_CLIENT_SECRET=...");
-  console.log("  CWS_REFRESH_TOKEN=...");
-  console.log("See README.md for how to get these OAuth values.");
+const loginScript = path.join(SCRIPT_DIR, "cws-login");
+const interactive = Boolean(process.stdin.isTTY) || process.env.CWS_FORCE_INTERACTIVE === "1";
+function canLogin() {
+  try { fs.accessSync(loginScript, fs.constants.X_OK); return true; } catch { return false; }
+}
+function runLogin(reason) {
+  console.error("./deploy: " + reason + " — running ./cws-login...");
+  const r = spawnSync(loginScript, [], { stdio: "inherit" });
+  if (r.status !== 0) die("./cws-login did not complete; nothing was uploaded");
+}
+function notLoggedIn(reason) {
+  console.error("./deploy: " + reason + ". Run ./cws-login to sign in with your Google account, then run ./deploy again.");
+  console.error("  Developer Console (manual upload): " + consoleUrl);
+  process.exit(1);
 }
 
-const { creds, file } = loadCredentials();
+let { creds, file } = loadCredentials();
 
 if (opts.dryRun) {
   console.log("Dry run: would upload " + zipPath + (fs.existsSync(zipPath) ? "" : " (not built yet)"));
@@ -116,7 +116,7 @@ if (opts.dryRun) {
   if (v) console.log("  zip manifest version: " + v);
   console.log("  extension id        : " + (extensionId || "(not set)"));
   console.log("  action              : " + (opts.draft ? "upload only (draft)" : "upload and submit for review"));
-  console.log("  API credentials     : " + (creds ? "configured" : "not configured (" + file + ")"));
+  console.log("  Chrome Web Store    : " + (creds ? "logged in (" + file + ")" : "not logged in yet; run ./cws-login (a real ./deploy does this for you in a terminal)"));
   console.log("  Developer Console   : " + consoleUrl);
   process.exit(0);
 }
@@ -125,8 +125,13 @@ if (!fs.existsSync(zipPath)) die("zip not found: " + zipPath + " (run ./build fi
 if (!extensionId) die("no extensionId (set it in cws.config.json or CWS_EXTENSION_ID)");
 
 if (!creds) {
-  manualInstructions("Chrome Web Store API credentials are not configured; nothing was uploaded.");
-  process.exit(0);
+  if (interactive && canLogin()) {
+    runLogin("Not logged in to Chrome Web Store");
+    ({ creds, file } = loadCredentials());
+    if (!creds) die("./cws-login finished but credentials are still missing in " + file);
+  } else {
+    notLoggedIn("Not logged in to Chrome Web Store");
+  }
 }
 
 function curl(args) {
@@ -154,12 +159,26 @@ function describeErrors(res) {
 const tokenUrl = process.env.CWS_TOKEN_URL || "https://oauth2.googleapis.com/token";
 const apiBase = process.env.CWS_API_BASE || "https://www.googleapis.com";
 
-const tokenRes = curl(["-X", "POST", tokenUrl,
-  "--data-urlencode", "client_id=" + creds.id,
-  "--data-urlencode", "client_secret=" + creds.secret,
-  "--data-urlencode", "refresh_token=" + creds.refresh,
+function exchangeRefreshToken(c) {
+  return curl(["-X", "POST", tokenUrl,
+  "--data-urlencode", "client_id=" + c.id,
+  "--data-urlencode", "client_secret=" + c.secret,
+  "--data-urlencode", "refresh_token=" + c.refresh,
   "--data-urlencode", "grant_type=refresh_token"]);
-const token = tokenRes.json?.access_token;
+}
+let tokenRes = exchangeRefreshToken(creds);
+let token = tokenRes.json?.access_token;
+if (!token && tokenRes.json?.error === "invalid_grant") {
+  if (interactive && canLogin()) {
+    runLogin("Chrome Web Store login expired or was revoked (invalid_grant)");
+    ({ creds, file } = loadCredentials());
+    if (!creds) die("./cws-login finished but credentials are still missing in " + file);
+    tokenRes = exchangeRefreshToken(creds);
+    token = tokenRes.json?.access_token;
+  } else {
+    notLoggedIn("Chrome Web Store login expired or was revoked (invalid_grant)");
+  }
+}
 if (!token) die("OAuth token exchange failed: " + describeErrors(tokenRes));
 
 console.log("Uploading " + zipPath + " to Chrome Web Store item " + extensionId + " ...");

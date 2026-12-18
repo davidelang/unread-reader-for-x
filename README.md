@@ -97,8 +97,8 @@ and `curl`. There are no npm dependencies.
 
 ### Reusing them in another extension repo (e.g. History Pruner for YouTube)
 
-1. Copy `./build` and `./deploy` unchanged into that repo's top level.
-2. `chmod +x ./build ./deploy`
+1. Copy `./build`, `./deploy` and `./cws-login` unchanged into that repo's top level.
+2. `chmod +x ./build ./deploy ./cws-login`
 3. Add that repo's own `cws.config.json` at its root.
 4. Make sure `.gitignore` ignores `*.zip` and credential files (see below).
 
@@ -189,22 +189,25 @@ path, the Developer Console Package page
 (`https://chrome.google.com/webstore/devconsole/<publisherId>/<extensionId>/edit/package`),
 and how to set up credentials.
 
-#### Credentials (never committed)
+#### Signing in: ./cws-login
 
-Put them in the environment (`CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`)
-or in `~/.config/cws-deploy/credentials.env` (mode 600):
+`./deploy` uploads with your own Google account, the one that owns the Chrome Web Store developer account. `./cws-login` does the Google sign-in and saves the result:
 
 ```
-CWS_CLIENT_ID=...
-CWS_CLIENT_SECRET=...
-CWS_REFRESH_TOKEN=...
+./cws-login                                  # sign in (opens the browser)
+./cws-login --client-json ~/Downloads/client_secret_....json
+./cws-login --no-browser                     # print the sign-in URL instead of opening a browser (SSH)
 ```
 
-To get them: in Google Cloud Console enable the "Chrome Web Store API", create an
-OAuth client of type "Desktop app", then complete the OAuth consent for scope
-`https://www.googleapis.com/auth/chromewebstore` with the developer account to get a
-refresh token. The same credentials work for every extension published by that account.
+One-time setup, only needed the first time:
 
-`.gitignore` ignores `credentials.env`, `*.credentials.env`, and `.cws-deploy/`.
+1. Enable the Chrome Web Store API: https://console.cloud.google.com/apis/library/chromewebstore.googleapis.com
+2. Configure the OAuth consent screen. If it is in Testing mode, add your Google email as a Test user.
+3. Create an OAuth client of type "Desktop app" and download its JSON: https://console.cloud.google.com/apis/credentials
 
-When the zip is made from the repository root (no `distDir` build output), or from `zipInclude`, `./build` always leaves out `build`, `deploy`, `cws.config.json`, `package.json`, `package-lock.json`, `.git*`, `node_modules`, `scripts`, `tests`, `preview`, credential files and `*.zip`. Add more patterns with `zipExclude` in `cws.config.json`. After zipping it checks the zip contents and fails if any of those slipped in.
+`./cws-login` uses the client ID and secret already saved, or `--client-json` to read them from the downloaded JSON. If neither is available, it prints those steps and asks for the JSON path or the client ID and secret. It then starts a local server on `127.0.0.1` on a free port, opens Google's sign-in page, checks the returned state, exchanges the code, and writes `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN` to `~/.config/cws-deploy/credentials.env` (file mode 0600, folder 0700). Signing in again after the login expires reuses the saved client ID and secret, so it is just the browser approval. `CWS_CREDENTIALS_FILE` overrides the credentials path.
+
+If `./deploy` finds you are not logged in, or Google rejects the saved login (`invalid_grant`, which happens for Testing-mode OAuth apps after 7 days), it runs `./cws-login` itself when run from a terminal, reloads the credentials, and continues the upload. When not run from a terminal, it tells you to run `./cws-login` and exits non-zero. `./deploy --dry-run` never starts a login. Environment variables `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN` still override the file.
+
+
+When the zip is made from the repository root (no `distDir` build output), or from `zipInclude`, `./build` always leaves out `build`, `deploy`, `cws-login`, `cws.config.json`, `package.json`, `package-lock.json`, `.git*`, `node_modules`, `scripts`, `tests`, `preview`, credential files and `*.zip`. Add more patterns with `zipExclude` in `cws.config.json`. After zipping it checks the zip contents and fails if any of those slipped in.
