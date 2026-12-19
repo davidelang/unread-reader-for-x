@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeRawTweet } from "../src/lib/normalize.js";
 import { extendLoadedTimeline, transformTimeline } from "../src/lib/transform.js";
+import { sessionAfterPull } from "../src/lib/watermark.js";
 import { rawTweet } from "./helpers.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -203,4 +204,145 @@ test("a repost still matches when an older seen row only stored the visibility w
   });
   assert.equal(refreshed.items.length, 0);
   assert.equal(refreshed.dropped[0].reason, "plain-repost-seen");
+});
+
+// Regression coverage for a plain repost ("Reposted by …", no comment) of a
+// post that was already seen, in every order and within one batch.
+const repostNow = laterAt + 60 * 60 * 1000;
+
+function kurtOriginal() {
+  return normalizeRawTweet(
+    rawTweet({
+      id: "kurt",
+      text: "I was forged washing trucks, but otherwise thanks!",
+      createdAt: catchupAt - 60 * 60 * 1000,
+      screenName: "KurtSchlichter",
+      name: "Kurt Schlichter",
+    }),
+  );
+}
+
+function repostOfKurt(id, screenName, createdAt) {
+  const repost = rawTweet({
+    id,
+    text: "RT @KurtSchlichter: I was forged washing trucks, but otherwise thanks!",
+    createdAt,
+    screenName,
+    name: screenName,
+    retweetOf: kurtOriginalRaw(),
+  });
+  return normalizeRawTweet(repost);
+}
+
+function kurtOriginalRaw() {
+  return rawTweet({
+    id: "kurt",
+    text: "I was forged washing trucks, but otherwise thanks!",
+    createdAt: catchupAt - 60 * 60 * 1000,
+    screenName: "KurtSchlichter",
+    name: "Kurt Schlichter",
+  });
+}
+
+function quoteOfKurt(id, createdAt) {
+  return normalizeRawTweet(
+    rawTweet({
+      id,
+      text: "classic Kurt",
+      createdAt,
+      screenName: "commenter",
+      name: "Commenter",
+      quote: kurtOriginalRaw(),
+    }),
+  );
+}
+
+function batch(posts, seenRecords, batchId, at, extra = {}) {
+  return transformTimeline({ posts, seenRecords, batchId, now: at, retentionDays: 5, ...extra });
+}
+
+function shownPostIds(result) {
+  const ids = [];
+  for (const item of result.items) {
+    if (item.type === "quoteGroup") {
+      for (const comment of item.comments || []) ids.push(comment.id);
+    } else if (item.post?.id) ids.push(item.post.id);
+    else if (item.id) ids.push(item.id);
+  }
+  return ids;
+}
+
+test("original seen earlier: a later plain repost of it is filtered", () => {
+  const first = batch([kurtOriginal()], [], "batch-morning", catchupAt);
+  assert.equal(first.items.length, 1);
+  assert.ok(first.seenUpdates.some((row) => row.id === "kurt"));
+  const later = batch([repostOfKurt("dr-repost", "DataRepublican", laterAt)], first.seenUpdates, "batch-evening", repostNow);
+  assert.equal(later.items.length, 0);
+  assert.equal(later.dropped[0].reason, "plain-repost-seen");
+});
+
+test("plain repost seen earlier: the original post later is filtered", () => {
+  const first = batch([repostOfKurt("r1", "earlyfan", catchupAt - 30 * 60 * 1000)], [], "batch-morning", catchupAt);
+  assert.equal(first.items.length, 1);
+  const later = batch([kurtOriginal()], first.seenUpdates, "batch-evening", repostNow);
+  assert.equal(later.items.length, 0);
+  assert.equal(later.dropped[0].reason, "already-seen");
+});
+
+test("plain repost seen earlier: a different account's plain repost later is filtered", () => {
+  const first = batch([repostOfKurt("r1", "earlyfan", catchupAt - 30 * 60 * 1000)], [], "batch-morning", catchupAt);
+  const later = batch([repostOfKurt("dr-repost", "DataRepublican", laterAt)], first.seenUpdates, "batch-evening", repostNow);
+  assert.equal(later.items.length, 0);
+  assert.equal(later.dropped[0].reason, "plain-repost-seen");
+});
+
+test("two plain reposts of the same post in one batch keep only one", () => {
+  const result = batch(
+    [repostOfKurt("r2", "DataRepublican", laterAt), repostOfKurt("r1", "earlyfan", catchupAt)],
+    [],
+    "batch-evening",
+    repostNow,
+  );
+  assert.equal(result.items.length, 1);
+  assert.equal(result.dropped.length, 1);
+  assert.equal(result.dropped[0].reason, "plain-repost-seen");
+});
+
+test("original and its plain repost in one batch keep the original only", () => {
+  const result = batch(
+    [repostOfKurt("dr-repost", "DataRepublican", laterAt), kurtOriginal()],
+    [],
+    "batch-evening",
+    repostNow,
+  );
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].post?.repostedBy ?? null, null);
+});
+
+test("a quote post (repost with comment) of a seen post is still shown", () => {
+  const first = batch([kurtOriginal()], [], "batch-morning", catchupAt);
+  const later = batch([quoteOfKurt("quote-1", laterAt)], first.seenUpdates, "batch-evening", repostNow);
+  assert.equal(later.dropped.length, 0);
+  assert.ok(shownPostIds(later).includes("quote-1"), JSON.stringify(later.items));
+});
+
+test("a quote post of a post seen earlier as a plain repost is still shown", () => {
+  const first = batch([repostOfKurt("r1", "earlyfan", catchupAt - 30 * 60 * 1000)], [], "batch-morning", catchupAt);
+  const later = batch([quoteOfKurt("quote-2", laterAt)], first.seenUpdates, "batch-evening", repostNow);
+  assert.equal(later.dropped.length, 0);
+  assert.ok(shownPostIds(later).includes("quote-2"), JSON.stringify(later.items));
+});
+
+test("filtering a repost of an older post leaves the pull window and watermark alone", () => {
+  const watermark = catchupAt - 2 * 60 * 60 * 1000;
+  const session = sessionAfterPull({ now: repostNow, watermark, initialWindowHours: 6 });
+  const first = batch([kurtOriginal()], [], "batch-morning", catchupAt);
+  const repost = repostOfKurt("dr-repost", "DataRepublican", laterAt);
+  // The repost's timeline time is the repost time, not the older original's time.
+  assert.equal(repost.createdAt, laterAt);
+  assert.ok(repost.contentCreatedAt < repost.createdAt);
+  const later = batch([repost], first.seenUpdates, "batch-evening", repostNow);
+  assert.equal(later.items.length, 0);
+  assert.equal(session.watermark, repostNow);
+  assert.equal(session.window.since, watermark);
 });
