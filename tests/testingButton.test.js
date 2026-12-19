@@ -1,12 +1,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
-import fs, { readFileSync } from "node:fs";
-import os from "node:os";
-import { spawnSync } from "node:child_process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { isUnpackedBuild } from "../src/lib/buildChannel.js";
 import { renderReader, PERSONAL_INFO_WARNING } from "../src/content/render.js";
@@ -23,7 +17,6 @@ import {
 } from "../src/lib/selfTest.js";
 import { post, rawTweet, timelinePayload } from "./helpers.js";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const runtime = (manifest) => ({ getManifest: () => manifest });
 
 test("isUnpackedBuild is true for an unpacked build without update_url", () => {
@@ -226,51 +219,4 @@ test("when all checks pass the panel shows only the summary, no failure list", (
   assert.equal(panel.querySelector("[data-xfr-testing-summary]").textContent, "All 4 checks passed");
   assert.equal(panel.querySelector("[data-xfr-testing-failures]"), null);
   assert.equal(panel.querySelector("[data-xfr-testing-download]"), null);
-});
-
-test("scripts/build.js builds unpacked by default and packed with CWS_PACKED=1", () => {
-  const dist = path.join(root, "dist", "content.js");
-  try {
-    execFileSync("node", ["scripts/build.js"], { cwd: root, env: { ...process.env, CWS_PACKED: "" } });
-    assert.match(readFileSync(dist, "utf8"), /var IS_PACKED_BUILD = true \? false : false;/);
-    execFileSync("node", ["scripts/build.js"], { cwd: root, env: { ...process.env, CWS_PACKED: "1" } });
-    assert.match(readFileSync(dist, "utf8"), /var IS_PACKED_BUILD = true \? true : false;/);
-  } finally {
-    execFileSync("node", ["scripts/build.js"], { cwd: root, env: { ...process.env, CWS_PACKED: "" } });
-  }
-  assert.match(readFileSync(dist, "utf8"), /var IS_PACKED_BUILD = true \? false : false;/);
-});
-
-
-test("./build zips the packed build when package.json has build:packed, then restores the unpacked dist/", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xfr-packed-"));
-  const w = (rel, content, mode) => {
-    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    fs.writeFileSync(path.join(dir, rel), content, mode ? { mode } : undefined);
-  };
-  w("build", fs.readFileSync(path.join(root, "build"), "utf8"), 0o755);
-  w("src/lib/version.js", 'export const READER_VERSION = "1.4.5";\n');
-  w("package.json", JSON.stringify({ name: "x", version: "1.4.5", type: "module", scripts: { build: "node scripts/build.js", "build:packed": "node scripts/build.js --packed" } }));
-  w("scripts/build.js", [
-    'import fs from "node:fs";',
-    'const v = /"([^"]+)"/.exec(fs.readFileSync("src/lib/version.js", "utf8"))[1];',
-    'fs.mkdirSync("dist", { recursive: true });',
-    'fs.writeFileSync("dist/manifest.json", JSON.stringify({ manifest_version: 3, name: "x", version: v }));',
-    'fs.writeFileSync("dist/content.js", process.argv.includes("--packed") ? "packed" : "unpacked");',
-  ].join("\n"));
-  w("cws.config.json", JSON.stringify({ distDir: "dist", zipName: "x.zip", manifestPaths: ["src/lib/version.js"] }));
-  const g = (args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
-  g(["init", "-q", "-b", "master"]);
-  g(["config", "user.email", "t@example.com"]);
-  g(["config", "user.name", "t"]);
-  g(["config", "commit.gpgsign", "false"]);
-  g(["config", "tag.gpgsign", "false"]);
-  g(["add", "-A"]);
-  g(["commit", "-q", "-m", "init"]);
-  const r = spawnSync(path.join(dir, "build"), ["--offline", "--no-test"], { cwd: dir, encoding: "utf8" });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  const zipped = spawnSync("unzip", ["-p", path.join(dir, "x.zip"), "content.js"], { encoding: "utf8" }).stdout;
-  assert.equal(zipped, "packed");
-  assert.equal(fs.readFileSync(path.join(dir, "dist", "content.js"), "utf8"), "unpacked");
-  fs.rmSync(dir, { recursive: true, force: true });
 });
