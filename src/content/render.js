@@ -716,7 +716,9 @@ const ICONS = {
   expand: ["M9 6l6 6-6 6"],
   collapse: ["M15 6l-6 6 6 6"],
   pull: ["M12 4v10", "M8 10l4 4 4-4", "M5 19h14"],
-  sort: ["M8 7h11", "M8 12h7", "M8 17h4", "M4 7v10"],
+  sortOldest: ["M6 5v14", "M3.5 16.5L6 19l2.5-2.5", "M11 7h4", "M11 12h7", "M11 17h10"],
+  sortNewest: ["M6 19V5", "M3.5 7.5L6 5l2.5 2.5", "M11 7h10", "M11 12h7", "M11 17h4"],
+  sortRanked: ["M8 7h11", "M8 12h7", "M8 17h4", "M4 7v10"],
   older: ["M12 7v5l3 2", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"],
   connection: ["M8 8h8v8H8z", "M12 4v4", "M12 16v4", "M4 12h4", "M16 12h4"],
   native: ["M7 7l10 10", "M17 7L7 17"],
@@ -802,6 +804,12 @@ function sortLabelFor(state) {
   return "Oldest first";
 }
 
+function sortIconFor(state) {
+  if (state.sortOrder === "ranked") return "sortRanked";
+  if (state.sortOrder === "newest") return "sortNewest";
+  return "sortOldest";
+}
+
 function plusButton(doc, state, handlers, { compact }) {
   return el(doc, "button", {
     type: "button",
@@ -852,7 +860,7 @@ function renderSidebar(doc, state, handlers, testingVisible = false) {
       iconButton(doc, {
         label: sortLabel,
         className: "xfr-icon-button",
-        icon: "sort",
+        icon: sortIconFor(state),
         onClick: () => handlers.onToggleSort(),
       }),
     );

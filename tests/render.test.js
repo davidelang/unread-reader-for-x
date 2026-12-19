@@ -387,3 +387,19 @@ test("clicking and middle-clicking the post surface opens that post", () => {
   fire(root.querySelector(".xfr-post > .xfr-text"), "click");
   assert.equal(opened.length, beforeControls);
 });
+
+test("collapsed sidebar sort button uses distinct icons for oldest, newest, and ranked", () => {
+  const iconPaths = (sortOrder, view = "following-recent") => {
+    const { root } = mount(baseState({ sidebar: "narrow", sortOrder, view }));
+    const label = sortOrder === "ranked" ? "Ranked" : sortOrder === "newest" ? "Newest first" : "Oldest first";
+    const btn = root.querySelector(`button[aria-label="${label}"]`);
+    assert.ok(btn, `expected button for ${label}`);
+    return [...btn.querySelectorAll("path")].map((node) => node.getAttribute("d")).join("|");
+  };
+  const oldest = iconPaths("oldest");
+  const newest = iconPaths("newest");
+  const ranked = iconPaths("ranked", "following-ranked");
+  assert.notEqual(oldest, newest);
+  assert.notEqual(oldest, ranked);
+  assert.notEqual(newest, ranked);
+});
