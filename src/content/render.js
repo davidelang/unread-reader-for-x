@@ -3,6 +3,7 @@ import { isRankedView, viewHeading } from "../lib/views.js";
 import { combinedQuotesLabel, groupedThreadsLabel } from "../lib/statusLine.js";
 import { shouldBlockMiddleAutoscroll, statusClickUrl } from "../lib/statusClick.js";
 import { READER_VERSION } from "../lib/version.js";
+import { isUnpackedBuild } from "../lib/buildChannel.js";
 import { biggerAvatar, formatCount, isTallMedia, linkifyParts, safeMediaUrl, statusUrl } from "../lib/text.js";
 import { sanitizeLinks } from "../lib/links.js";
 import { formatClock, formatRelative } from "../lib/time.js";
@@ -719,6 +720,7 @@ const ICONS = {
   older: ["M12 7v5l3 2", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"],
   connection: ["M8 8h8v8H8z", "M12 4v4", "M12 16v4", "M4 12h4", "M16 12h4"],
   native: ["M7 7l10 10", "M17 7L7 17"],
+  testing: ["M9 3h6", "M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3", "M7.5 15h9"],
 };
 
 function iconButton(doc, { label, className, onClick, icon, disabled = false }) {
@@ -818,7 +820,7 @@ function renderLoadControl(doc, state, handlers) {
   return renderOlder(doc, state, handlers);
 }
 
-function renderSidebar(doc, state, handlers) {
+function renderSidebar(doc, state, handlers, testingVisible = false) {
   const narrow = state.sidebar === "narrow";
   const ranked = isRankedView(state.view);
   const sortLabel = sortLabelFor(state);
@@ -878,6 +880,16 @@ function renderSidebar(doc, state, handlers) {
         icon: "about",
         onClick: () => handlers.onOpenAbout?.(),
       }),
+      ...(testingVisible
+        ? [
+            iconButton(doc, {
+              label: "Testing",
+              className: "xfr-icon-button xfr-testing-button",
+              icon: "testing",
+              onClick: () => handlers.onOpenTesting?.(),
+            }),
+          ]
+        : []),
       iconButton(doc, {
         label: "Native X",
         className: "xfr-icon-button",
@@ -936,6 +948,18 @@ function renderSidebar(doc, state, handlers) {
     }),
     connection,
     about,
+    ...(testingVisible
+      ? [
+          el(doc, "button", {
+            type: "button",
+            class: "xfr-ghost xfr-testing-button",
+            text: "Testing",
+            title: "Testing (unpacked build only)",
+            "data-xfr-testing-button": "true",
+            onClick: () => handlers.onOpenTesting?.(),
+          }),
+        ]
+      : []),
     el(doc, "button", {
       type: "button",
       class: "xfr-ghost",
@@ -954,6 +978,113 @@ function localDateInputValue(now) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+
+export const PERSONAL_INFO_WARNING =
+  "The downloaded report will probably contain personal information (it includes snippets from your live X timeline and page).";
+
+function renderTestingPanel(doc, state, handlers) {
+  const report = state.testingReport;
+  const panel = el(doc, "div", {
+    class: "xfr-testing-panel",
+    role: "dialog",
+    "aria-modal": "true",
+    "aria-label": "Testing",
+    "data-xfr-testing-panel": "true",
+  });
+  const card = el(doc, "div", { class: "xfr-testing-card" });
+  card.append(
+    el(doc, "h2", { class: "xfr-testing-title", text: "Testing (unpacked build only)" }),
+    el(doc, "p", {
+      class: "xfr-testing-intro",
+      text: "Read-only live X compatibility check. It does not change seen posts or this tab's saved session. Only failing checks are listed.",
+    }),
+  );
+  if (state.testingRunning || !report) {
+    card.append(el(doc, "p", { class: "xfr-testing-summary", "data-xfr-testing-summary": "true", text: "Running checks…" }));
+  } else {
+    card.append(
+      el(doc, "p", {
+        class: report.failureCount ? "xfr-testing-summary is-fail" : "xfr-testing-summary is-pass",
+        "data-xfr-testing-summary": "true",
+        text: report.summary,
+      }),
+    );
+    const failures = Array.isArray(report.failures) ? report.failures : [];
+    if (failures.length) {
+      const list = el(doc, "ul", { class: "xfr-testing-failures", "data-xfr-testing-failures": "true" });
+      for (const failure of failures) {
+        const item = el(doc, "li", { class: "xfr-testing-failure", "data-xfr-testing-failure": failure.id });
+        item.append(
+          el(doc, "p", { class: "xfr-testing-failure-name" }, [
+            el(doc, "span", { class: "xfr-testing-badge", text: "FAIL" }),
+            doc.createTextNode(" " + failure.name),
+          ]),
+          el(doc, "p", { class: "xfr-testing-detail", text: failure.detail || "" }),
+        );
+        if (failure.source !== undefined) {
+          const details = el(doc, "details", { class: "xfr-testing-source", open: true });
+          details.append(
+            el(doc, "summary", { text: "Source data to reproduce" }),
+            el(doc, "pre", { text: JSON.stringify(failure.source, null, 2) }),
+          );
+          item.append(details);
+        }
+        list.append(item);
+      }
+      card.append(list);
+    }
+  }
+  const actions = el(doc, "div", { class: "xfr-testing-actions" }, [
+    el(doc, "button", {
+      type: "button",
+      class: "xfr-ghost",
+      text: "Re-run",
+      "data-xfr-testing-rerun": "true",
+      onClick: () => handlers.onRerunTesting?.(),
+    }),
+    el(doc, "button", {
+      type: "button",
+      class: "xfr-ghost",
+      text: "Copy report",
+      "data-xfr-testing-copy": "true",
+      onClick: () => handlers.onCopyTestingReport?.(),
+    }),
+  ]);
+  const failuresExist = Boolean(report && report.failureCount);
+  if (failuresExist) {
+    actions.append(
+      el(doc, "button", {
+        type: "button",
+        class: "xfr-ghost",
+        text: "Download report",
+        "data-xfr-testing-download": "true",
+        onClick: () => handlers.onDownloadTestingReport?.(),
+      }),
+      el(doc, "span", {
+        class: "xfr-testing-privacy",
+        "data-xfr-testing-privacy": "true",
+        text: PERSONAL_INFO_WARNING,
+      }),
+    );
+  }
+  actions.append(
+    el(doc, "button", {
+      type: "button",
+      class: "xfr-button",
+      text: "Close",
+      "data-xfr-testing-close": "true",
+      onClick: () => handlers.onCloseTesting?.(),
+    }),
+  );
+  card.append(actions);
+  if (state.testingNote) card.append(el(doc, "p", { class: "xfr-testing-note", role: "status", text: state.testingNote }));
+  panel.append(card);
+  panel.addEventListener("click", (event) => {
+    if (event.target === panel) handlers.onCloseTesting?.();
+  });
+  return panel;
+}
+
 /**
  * Draw the full-width reader into `root`.
  * `imageUrl` defaults to Twitter media hosts; the preview harness can allow data images.
@@ -967,7 +1098,8 @@ export function renderReader(root, state, handlers, options = {}) {
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-label", "Unread Reader for X");
 
-  const sidebar = renderSidebar(doc, state, handlers);
+  const testingVisible = typeof state.testingVisible === "boolean" ? state.testingVisible : isUnpackedBuild();
+  const sidebar = renderSidebar(doc, state, handlers, testingVisible);
   const column = el(doc, "div", { class: "xfr-column" });
   const feedStatus = el(doc, "div", { class: "xfr-feed-status" });
   if (state.errorText) {
@@ -1013,4 +1145,5 @@ export function renderReader(root, state, handlers, options = {}) {
 
   const feed = el(doc, "main", { class: "xfr-feed", tabindex: "-1" }, [column]);
   root.append(sidebar, feed);
+  if (testingVisible && state.testingOpen) root.append(renderTestingPanel(doc, state, handlers));
 }

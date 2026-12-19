@@ -34,6 +34,25 @@ Works in Chrome, Brave, Edge, Vivaldi, and other Chromium browsers.
 6. Choose **Load unpacked** and select the `dist/` folder.
 7. Open [x.com/home](https://x.com/home) while signed in, then click **Reader**.
 
+### Testing button (unpacked builds only)
+
+An unpacked `dist/` built with `npm run build` shows a **Testing** button in the
+reader sidebar, next to **About** (an icon in the collapsed sidebar). It is hidden in
+the Chrome Web Store build: `./build` builds the release zip with
+`npm run build:packed` (`CWS_PACKED=1`, which sets `IS_PACKED_BUILD = true`) and then
+rebuilds `dist/` as an unpacked build, and the reader also hides the button whenever
+the installed manifest has the `update_url` that the Chrome Web Store adds.
+
+**Testing** runs a read-only live compatibility check (home tab DOM, GraphQL capture
+hook, parsed feed and raw timeline schema, IndexedDB/sessionStorage). It never marks
+posts seen or changes the saved session. The panel and the report list **only failing
+checks**; when everything is fine it just says "All 4 checks passed". A failure
+includes the source data needed to reproduce it (raw GraphQL entries, the tab DOM
+snippet and pathname, or storage error details), with cookies, authorization, bearer,
+and CSRF tokens removed. **Re-run** repeats the checks, **Copy report** copies the JSON,
+and **Download report** saves it as a `.json` file. The downloaded report will
+probably contain personal information from the live X timeline or page.
+
 `dist/` is build output. Rebuild it after you change the source.
 
 ## Use

@@ -427,6 +427,16 @@ function restore() {
   for (const w of written) fs.writeFileSync(path.join(ROOT, w.path), w.before);
   if (written.length) console.error("./build: restored version files");
 }
+let packedBuilt = false;
+const restoreUnpackedBuild = () => {
+  if (!packedBuilt) return;
+  packedBuilt = false;
+  if (scripts.build) {
+    info("restoring unpacked build (npm run build)");
+    run("npm", ["run", "build"], { stdio: "inherit" });
+  }
+};
+
 try {
   for (const e of filesToUpdate) {
     const file = path.join(ROOT, e.path);
@@ -448,6 +458,20 @@ try {
     info("running npm test");
     const r = run("npm", ["test"], { stdio: "inherit" });
     if (r.status !== 0) throw new Error("npm test failed");
+  }
+
+  // Optional packed build: a repo with a "build:packed" script (CWS_PACKED=1)
+  // gets its release zip built from that output. The normal build is restored
+  // afterwards so a local dist/ stays an unpacked build. Repos without
+  // "build:packed" behave exactly as before.
+  if (scripts["build:packed"]) {
+    info("running npm run build:packed for the release zip");
+    packedBuilt = true;
+    const r = run("npm", ["run", "build:packed"], { stdio: "inherit" });
+    if (r.status !== 0) {
+      restoreUnpackedBuild();
+      throw new Error("npm run build:packed failed");
+    }
   }
 
   // Zip.
@@ -476,7 +500,10 @@ try {
     zipArgs = ["-r", "-q", zipPath, ".", "-x", ...zipExclude, ...zipExclude.map((e) => "*/" + e)];
   }
   const zr = run("zip", zipArgs, { cwd: srcDir });
-  if (zr.status !== 0) throw new Error("zip failed: " + (zr.stderr || "").trim());
+  if (zr.status !== 0) {
+    restoreUnpackedBuild();
+    throw new Error("zip failed: " + (zr.stderr || "").trim());
+  }
   const listing = run("unzip", ["-Z1", zipPath]).stdout.split("\n").map((s) => s.replace(/^\.\//, ""));
   if (!listing.includes("manifest.json")) throw new Error(zipName + " does not have manifest.json at its root");
   const leaked = listing.filter((n) => n.split("/").some((part) => excludedTop.has(part)) || n.endsWith(".zip"));
@@ -485,7 +512,8 @@ try {
   if (!ztext.trim()) ztext = run("unzip", ["-p", zipPath, "./manifest.json"]).stdout;
   const zmanifest = JSON.parse(ztext);
   if (zmanifest.version !== newVersion) throw new Error(zipName + " manifest.json has version " + zmanifest.version + ", expected " + newVersion);
-  info("built " + zipName + " (manifest version " + zmanifest.version + ")");
+  info("built " + zipName + " (manifest version " + zmanifest.version + (packedBuilt ? ", packed build" : "") + ")");
+  restoreUnpackedBuild();
 
   // Commit + tag.
   const add = git(["add", "--", ...written.map((w) => w.path)]);
@@ -504,6 +532,7 @@ try {
     info("tagged: " + tagName);
   }
 } catch (e) {
+  restoreUnpackedBuild();
   restore();
   die(e.message);
 }

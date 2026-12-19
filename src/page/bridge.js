@@ -196,6 +196,11 @@
   window.addEventListener("message", (event) => {
     if (event.origin !== window.location.origin || event.source !== window) return;
     const data = event.data;
+    if (data && data.source === "xfr-content" && data.type === "bridge-ping") {
+      // Read-only liveness answer for the unpacked-only Testing panel.
+      publish({ type: "bridge-pong" });
+      return;
+    }
     if (!data || data.source !== "xfr-content" || !data.id) return;
     if (data.type === "list-scripts") {
       const urls = new Set();

@@ -54,6 +54,8 @@ import { timelineEntriesFromPayload } from "../lib/parseTimeline.js";
 import { isEditableTarget, nextFeedScroll } from "../lib/feedKeys.js";
 import { captureScrollAnchor, restoreScrollAnchor } from "../lib/scrollAnchor.js";
 import { READER_VERSION } from "../lib/version.js";
+import { isUnpackedBuild } from "../lib/buildChannel.js";
+import { createRawBuffer, formatSelfTestReport, runSelfTest } from "../lib/selfTest.js";
 import { patchLikeButtons, patchQuietChrome, quietChromeKey, renderReader, updateReplyCounter } from "./render.js";
 
 const state = {
@@ -94,6 +96,13 @@ const state = {
   filterRequests: [],
   pendingLikes: new Set(),
   store: null,
+  // Unpacked-only Testing panel (read-only self-test).
+  testingOpen: false,
+  testingRunning: false,
+  testingReport: null,
+  testingNote: "",
+  bridgeConnected: false,
+  capturedOperations: [],
 };
 
 const handlers = {
@@ -135,6 +144,11 @@ const handlers = {
     updateReplyCounter(document.getElementById("xfr-root"), id, text);
   },
   onScan: () => void scanAndReport(),
+  onOpenTesting: () => void openTesting(),
+  onRerunTesting: () => void runTesting(),
+  onCloseTesting: () => closeTesting(),
+  onCopyTestingReport: () => void copyTestingReport(),
+  onDownloadTestingReport: () => downloadTestingReport(),
   onResetWatermark: () => void resetWatermark(),
   onClearSignatures: () => void clearSignatures(),
 };
@@ -194,6 +208,11 @@ export function handleReaderKeydown(event) {
 
 function onKeydown(event) {
   if (!state.open) return;
+  if (event.key === "Escape" && state.testingOpen) {
+    event.preventDefault?.();
+    closeTesting();
+    return;
+  }
   if (event.key === "Escape") {
     if (state.replyingId) {
       state.replyingId = null;
@@ -249,6 +268,10 @@ export function acceptPageMessage(data) {
     noteFilterRequest(data);
     return { kind: "filter" };
   }
+  if (data.type === "bridge-pong") {
+    state.bridgeConnected = true;
+    return { kind: "bridge-pong" };
+  }
   if (data.type === "captured-request") return acceptCapturedRequest(data);
   if (data.type === "navigate") {
     syncPath();
@@ -262,6 +285,10 @@ function acceptCapturedRequest(data) {
   const feed = feedNode();
   const scrollTop = feed?.scrollTop ?? 0;
   const capturedView = parsed ? viewFromRequest(parsed) : null;
+  if (parsed?.operationName && !state.capturedOperations.includes(parsed.operationName)) {
+    state.capturedOperations = [...state.capturedOperations, parsed.operationName];
+  }
+  if (parsed) state.bridgeConnected = true;
   if (!parsed || (!TRACKED_OPERATIONS.includes(parsed.operationName) && !capturedView)) {
     logScroll(feedSnapshot("captured-request", "ignored", scrollTop));
     return { applied: false, rebuilt: false };
@@ -678,8 +705,148 @@ function viewState() {
     now: Date.now(),
     watermark: state.watermark,
     storageWarning: state.storageWarning,
+    testingOpen: state.testingOpen,
+    testingRunning: state.testingRunning,
+    testingReport: state.testingReport,
+    testingNote: state.testingNote,
   };
 }
+
+function pingBridge(timeoutMs = 700) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("message", onPong);
+      resolve(value);
+    };
+    function onPong(event) {
+      if (event.source !== window) return;
+      if (event.data?.source === "xfr-page" && event.data?.type === "bridge-pong") {
+        state.bridgeConnected = true;
+        finish(true);
+      }
+    }
+    window.addEventListener("message", onPong);
+    try {
+      window.postMessage({ source: "xfr-content", type: "bridge-ping" }, window.location.origin);
+    } catch {
+      /* ignore */
+    }
+    setTimeout(() => finish(state.bridgeConnected), timeoutMs);
+  });
+}
+
+async function openTesting() {
+  if (!isUnpackedBuild()) return;
+  state.testingOpen = true;
+  state.testingNote = "";
+  render("testing");
+  await runTesting();
+}
+
+function closeTesting() {
+  if (!state.testingOpen) return;
+  state.testingOpen = false;
+  state.testingNote = "";
+  render("testing-close");
+}
+
+/** Run the read-only self-test and show the failure-only report. */
+async function runTesting() {
+  if (!isUnpackedBuild()) return null;
+  state.testingRunning = true;
+  render("testing-run");
+  const bridgeConnected = await pingBridge();
+  let report;
+  try {
+    const domView = inspectHomeDom(document);
+    report = await runSelfTest({
+      version: READER_VERSION,
+      page: {
+        doc: document,
+        pathname: window.location.pathname,
+        home: isHomePath(window.location.pathname),
+        domView,
+        view: state.view,
+      },
+      hook: {
+        bridgeConnected,
+        capturedOperations: state.capturedOperations,
+        signatures: state.signatures,
+        rawResponses: rawGraphqlBuffer.size,
+      },
+      feed: { posts: state.posts, rawBuffer: rawGraphqlBuffer.list() },
+      storage: {
+        store: state.store,
+        memoryFallback: Boolean(state.storageWarning),
+        indexedDB: globalThis.indexedDB,
+        sessionStorage: sessionStorageOrNull(),
+      },
+    });
+  } catch (error) {
+    report = {
+      report: "Unread Reader for X live compatibility self-test",
+      version: READER_VERSION,
+      generatedAt: new Date().toISOString(),
+      checksRun: 4,
+      failureCount: 1,
+      warningCount: 0,
+      summary: "1 of 4 checks failed",
+      failures: [
+        {
+          id: "self-test",
+          name: "Self-test",
+          status: "fail",
+          detail: "The self-test itself threw an error.",
+          source: { name: error?.name || "Error", message: String(error?.message || error) },
+        },
+      ],
+      personalInformationNotice:
+        "This report probably contains personal information from the live X timeline or page.",
+    };
+  }
+  state.testingReport = report;
+  state.testingRunning = false;
+  if (state.testingOpen) render("testing-done");
+  return report;
+}
+
+export function runTestingForTest() {
+  return runTesting();
+}
+
+async function copyTestingReport() {
+  if (!state.testingReport) return;
+  try {
+    await navigator.clipboard.writeText(formatSelfTestReport(state.testingReport));
+    state.testingNote = "Report copied.";
+  } catch {
+    state.testingNote = "Could not copy the report. Use Download report instead.";
+  }
+  render("testing-copy");
+}
+
+function downloadTestingReport() {
+  if (!state.testingReport) return;
+  try {
+    const blob = new Blob([formatSelfTestReport(state.testingReport)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "unread-reader-for-x-testing-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+    document.documentElement.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    state.testingNote = "Report downloaded.";
+  } catch {
+    state.testingNote = "Could not download the report. Use Copy report instead.";
+  }
+  render("testing-download");
+}
+
 
 const scrollEvents = [];
 
@@ -937,8 +1104,11 @@ function noteFilterRequest(data) {
   if (state.filterRequests.length > 20) state.filterRequests.shift();
 }
 
-function rememberTopicPayload(payload) {
+const rawGraphqlBuffer = createRawBuffer();
+
+function rememberTopicPayload(payload, operationName = "timeline") {
   if (!payload) return;
+  if (isUnpackedBuild()) rawGraphqlBuffer.push(operationName, payload);
   state.topicEntries.push(...timelineEntriesFromPayload(payload));
 }
 

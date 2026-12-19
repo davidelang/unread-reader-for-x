@@ -50,6 +50,8 @@ await esbuild.build({
   absWorkingDir: root,
   entryPoints: ["src/content/boot.js"],
   bundle: true,
+  // CWS_PACKED=1 marks the bundle as a packed release build (Testing button off).
+  define: { __IS_PACKED_BUILD__: process.env.CWS_PACKED === "1" ? "true" : "false" },
   format: "iife",
   outfile: "dist/content.js",
   target: ["chrome111"],
@@ -62,4 +64,4 @@ await writeIcons(path.join(dist, "icons"));
 await writeFile(path.join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 await writeFile(path.join(dist, "README.md"), await readFile(path.join(root, "README.md"), "utf8"));
 await writeFile(path.join(dist, "PRIVACY.md"), await readFile(path.join(root, "PRIVACY.md"), "utf8"));
-console.log(`Built ${dist}`);
+console.log(`Built ${dist} (${process.env.CWS_PACKED === "1" ? "packed" : "unpacked"} build)`);
