@@ -398,8 +398,9 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 
 // Local mock of Google's token endpoint and the Chrome Web Store API.
-async function mockGoogle({ validRefresh = ["refresh-good"], authRefresh = "refresh-good" } = {}) {
+async function mockGoogle({ validRefresh = ["refresh-good"], authRefresh = "refresh-good", uploadState = "SUCCEEDED", pollsUntilDone = 0, submittedVersion = null, publishedVersion = "1.4.3" } = {}) {
   const log = [];
+  const mock = { uploads: [], publishes: [], polls: 0 };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => { body += c; });
@@ -419,14 +420,34 @@ async function mockGoogle({ validRefresh = ["refresh-good"], authRefresh = "refr
         }
         return json(400, { error: "unsupported_grant_type" });
       }
-      if (url.startsWith("/upload/chromewebstore/")) return json(200, { uploadState: "SUCCESS" });
-      if (url.endsWith("/publish")) return json(200, { status: ["OK"] });
+      const v2 = /^\/(upload\/)?v2\/publishers\/([^/]+)\/items\/([^/:]+):(upload|publish|fetchStatus)$/.exec(url);
+      if (v2) {
+        const [, uploadPrefix, pub, item, method] = v2;
+        if (method === "upload" && uploadPrefix && req.method === "POST") {
+          mock.uploads.push({ pub, item, bytes: Buffer.byteLength(body), contentType: req.headers["content-type"] });
+          return json(200, { name: "publishers/" + pub + "/items/" + item, itemId: item, crxVersion: "1.4.4", uploadState });
+        }
+        if (method === "fetchStatus" && req.method === "GET") {
+          mock.polls++;
+          const done = mock.polls > pollsUntilDone;
+          const status = { name: "publishers/" + pub + "/items/" + item, itemId: item, lastAsyncUploadState: done ? "SUCCEEDED" : "IN_PROGRESS", takenDown: false, warned: false };
+          if (publishedVersion) status.publishedItemRevisionStatus = { state: "PUBLISHED", distributionChannels: [{ deployPercentage: 100, crxVersion: publishedVersion }] };
+          if (submittedVersion) status.submittedItemRevisionStatus = { state: "PENDING_REVIEW", distributionChannels: [{ deployPercentage: 100, crxVersion: submittedVersion }] };
+          return json(200, status);
+        }
+        if (method === "publish" && !uploadPrefix && req.method === "POST") {
+          mock.publishes.push({ pub, item, body: JSON.parse(body || "{}") });
+          return json(200, { name: "publishers/" + pub + "/items/" + item, itemId: item, state: "PENDING_REVIEW", warningInfo: { warnings: [] } });
+        }
+      }
+      if (url.includes("v1.1")) return json(403, { error: { code: 403, message: "The Chrome Web Store API v1.1 is deprecated" } });
       json(404, { error: "not found" });
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
-  return { base, log, close: () => server.close() };
+  mock.base = base; mock.log = log; mock.close = () => server.close();
+  return mock;
 }
 
 function parseCredFile(file) {
@@ -558,7 +579,7 @@ test("./deploy runs ./cws-login when not logged in (interactive) and continues t
     assert.match(r.stderr, /Not logged in to Chrome Web Store — running \.\/cws-login/);
     assert.equal(fs.readFileSync(logFile, "utf8").trim(), "login");
     assert.match(r.stdout, /Upload succeeded/);
-    assert.ok(mock.log.some((e) => e.method === "PUT" && e.url.startsWith("/upload/chromewebstore/")));
+    assert.ok(mock.log.some((e) => e.method === "POST" && e.url === V2_UPLOAD));
   } finally { mock.close(); }
 });
 
@@ -598,5 +619,90 @@ test("./deploy with invalid_grant, non-interactive, exits non-zero without loggi
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /invalid_grant\).*Run \.\/cws-login/);
     assert.ok(!fs.existsSync(logFile));
+  } finally { mock.close(); }
+});
+
+const V2_UPLOAD = "/upload/v2/publishers/pub-reader/items/akpmkoogfhdjgnhbffleofkjeebldnfm:upload";
+const V2_PUBLISH = "/v2/publishers/pub-reader/items/akpmkoogfhdjgnhbffleofkjeebldnfm:publish";
+
+function loggedInEnv(home, mock, extra = {}) {
+  const credFile = path.join(home, "credentials.env");
+  fs.writeFileSync(credFile, "CWS_CLIENT_ID='cid'\nCWS_CLIENT_SECRET='cs'\nCWS_REFRESH_TOKEN='refresh-good'\n");
+  return { ...process.env, HOME: home, CWS_CREDENTIALS_FILE: credFile, CWS_TOKEN_URL: mock.base + "/token", CWS_API_BASE: mock.base, CWS_CLIENT_ID: "", CWS_CLIENT_SECRET: "", CWS_REFRESH_TOKEN: "", ...extra };
+}
+
+test("./deploy uploads and submits with Chrome Web Store API v2", async () => {
+  const { root } = makeReaderRepo();
+  assert.equal(release(root, ["--offline"]).status, 0);
+  const mock = await mockGoogle();
+  try {
+    const env = loggedInEnv(tmpdir("xfr-home-"), mock);
+    const r = await spawnAsync(path.join(root, "deploy"), [], { cwd: root, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Upload succeeded \(uploadState=SUCCEEDED\), uploaded version 1\.4\.4/);
+    assert.match(r.stdout, /Submitted for review \(state=PENDING_REVIEW\)/);
+    assert.equal(mock.uploads.length, 1);
+    assert.equal(mock.uploads[0].pub, "pub-reader");
+    assert.ok(mock.uploads[0].bytes > 0);
+    assert.ok(mock.log.some((e) => e.method === "POST" && e.url === V2_UPLOAD), JSON.stringify(mock.log));
+    assert.ok(mock.log.some((e) => e.method === "POST" && e.url === V2_PUBLISH), JSON.stringify(mock.log));
+    assert.equal(mock.publishes[0].body.publishType, "DEFAULT_PUBLISH");
+    assert.deepEqual(mock.publishes[0].body.deployInfos, [{ deployPercentage: 100 }]);
+    assert.ok(!mock.log.some((e) => e.url.includes("v1.1")));
+  } finally { mock.close(); }
+});
+
+test("./deploy --draft uploads with API v2 but does not publish; async upload is polled via fetchStatus", async () => {
+  const { root } = makeReaderRepo();
+  assert.equal(release(root, ["--offline"]).status, 0);
+  const mock = await mockGoogle({ uploadState: "IN_PROGRESS", pollsUntilDone: 1 });
+  try {
+    const env = loggedInEnv(tmpdir("xfr-home-"), mock);
+    const r = await spawnAsync(path.join(root, "deploy"), ["--draft"], { cwd: root, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Upload succeeded/);
+    assert.match(r.stdout, /Left as a draft/);
+    assert.ok(mock.polls >= 2, "polls=" + mock.polls);
+    assert.equal(mock.publishes.length, 0);
+  } finally { mock.close(); }
+});
+
+test("./deploy fails cleanly when API v2 reports a failed upload", async () => {
+  const { root } = makeReaderRepo();
+  assert.equal(release(root, ["--offline"]).status, 0);
+  const mock = await mockGoogle({ uploadState: "FAILED" });
+  try {
+    const env = loggedInEnv(tmpdir("xfr-home-"), mock);
+    const r = await spawnAsync(path.join(root, "deploy"), [], { cwd: root, encoding: "utf8", env });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /upload failed: uploadState=FAILED/);
+    assert.equal(mock.publishes.length, 0);
+  } finally { mock.close(); }
+});
+
+test("./deploy requires publisherId for API v2", () => {
+  const { root } = makeReaderRepo();
+  assert.equal(release(root, ["--offline"]).status, 0);
+  const cfg = readJson(root, "cws.config.json");
+  delete cfg.publisherId;
+  write(root, "cws.config.json", JSON.stringify(cfg, null, 2) + "\n");
+  const home = tmpdir("xfr-home-");
+  const env = { ...process.env, HOME: home, CWS_PUBLISHER_ID: "" };
+  const r = spawnSync(path.join(root, "deploy"), [], { cwd: root, encoding: "utf8", env });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /no publisherId/);
+});
+
+test("./build reads the Chrome Web Store version from API v2 fetchStatus, including a submitted revision", async () => {
+  const { root } = makeReaderRepo();
+  const mock = await mockGoogle({ publishedVersion: "1.4.3", submittedVersion: "1.4.5" });
+  try {
+    const env = loggedInEnv(tmpdir("xfr-home-"), mock, { CWS_STORE_PAGE_BASE: "file:///nonexistent-store/" });
+    const r = await spawnAsync(path.join(root, "build"), ["--dry-run"], { cwd: root, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /1\.4\.5\s+Chrome Web Store submitted PENDING_REVIEW \(API v2\)/);
+    assert.match(r.stdout, /new version\s+: 1\.4\.6/);
+    assert.ok(mock.log.some((e) => e.url.endsWith(":fetchStatus")));
+    assert.ok(!mock.log.some((e) => e.url.includes("v1.1")));
   } finally { mock.close(); }
 });

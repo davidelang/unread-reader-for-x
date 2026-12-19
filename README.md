@@ -151,8 +151,8 @@ Unread Reader for X generates `dist/manifest.json` during `npm run build` from
   - the highest `v*` git tag, local and on `origin` (`git ls-remote`, 15 s timeout;
     a network failure is a warning),
   - the Chrome Web Store version, when `extensionId` is set:
-    - the draft/uploaded version from the Publish API
-      (`GET .../items/<id>?projection=DRAFT`, `crxVersion`) when API credentials exist,
+    - the published and submitted versions from the Chrome Web Store API v2
+      (`GET https://chromewebstore.googleapis.com/v2/publishers/<publisherId>/items/<id>:fetchStatus`) when API credentials exist,
     - and the published version on `https://chromewebstore.google.com/detail/<id>`.
 
   So if another machine already uploaded 1.4.5 while this checkout says 1.4.1, the
@@ -179,12 +179,14 @@ Unread Reader for X generates `dist/manifest.json` during `npm run build` from
 ./deploy [--zip <path>] [--draft] [--dry-run]
 ```
 
-Uploads the zip with `PUT https://www.googleapis.com/upload/chromewebstore/v1.1/items/<id>`
-and, unless `--draft`, submits it for review with
-`POST https://www.googleapis.com/chromewebstore/v1.1/items/<id>/publish`.
-It checks `uploadState: "SUCCESS"` and the publish status, and exits non-zero with details on failure.
+Uses the Chrome Web Store API v2 (v1.1 returns 403 for publishers registered after December 10, 2026).
+It uploads the zip with `POST https://chromewebstore.googleapis.com/upload/v2/publishers/<publisherId>/items/<extensionId>:upload`.
+If the upload is still `IN_PROGRESS`, it polls `:fetchStatus` until `lastAsyncUploadState` is `SUCCEEDED` or `FAILED`.
+Unless `--draft` is set, it then submits for review with `POST https://chromewebstore.googleapis.com/v2/publishers/<publisherId>/items/<extensionId>:publish`
+(`publishType: DEFAULT_PUBLISH`, 100% rollout). It requires `publisherId` in `cws.config.json`, and exits non-zero with the API error details on failure.
+The OAuth scope is unchanged in v2 (`https://www.googleapis.com/auth/chromewebstore`), so an existing `./cws-login` login keeps working.
 
-If credentials are missing, or with `--dry-run`, it uploads nothing. It prints the zip
+With `--dry-run` it uploads nothing. It prints the zip
 path, the Developer Console Package page
 (`https://chrome.google.com/webstore/devconsole/<publisherId>/<extensionId>/edit/package`),
 and how to set up credentials.

@@ -9,7 +9,7 @@ XI7_DIR="$XI7_DIR" node "$XI7_TMP" "$@"
 exit $?
 XI7_NODE_EOF
 // ./deploy — upload the built zip to the Chrome Web Store and (unless --draft)
-// submit it for review, using the Chrome Web Store Publish API.
+// submit it for review, using the Chrome Web Store API v2.
 // Generic: copy unchanged into the top level of any extension repo; per-repo settings live in cws.config.json.
 // Secrets live only in env vars or ~/.config/cws-deploy/credentials.env, never in the repo.
 //
@@ -123,6 +123,7 @@ if (opts.dryRun) {
 
 if (!fs.existsSync(zipPath)) die("zip not found: " + zipPath + " (run ./build first)");
 if (!extensionId) die("no extensionId (set it in cws.config.json or CWS_EXTENSION_ID)");
+if (!publisherId) die("no publisherId (set it in cws.config.json or CWS_PUBLISHER_ID); the Chrome Web Store API v2 needs it");
 
 if (!creds) {
   if (interactive && canLogin()) {
@@ -157,7 +158,11 @@ function describeErrors(res) {
 }
 
 const tokenUrl = process.env.CWS_TOKEN_URL || "https://oauth2.googleapis.com/token";
-const apiBase = process.env.CWS_API_BASE || "https://www.googleapis.com";
+const apiBase = process.env.CWS_API_BASE || "https://chromewebstore.googleapis.com";
+const itemPath = "/v2/publishers/" + publisherId + "/items/" + extensionId;
+function fetchStatus() {
+  return curl(["-H", "Authorization: Bearer " + token, apiBase + itemPath + ":fetchStatus"]);
+}
 
 function exchangeRefreshToken(c) {
   return curl(["-X", "POST", tokenUrl,
@@ -181,31 +186,41 @@ if (!token && tokenRes.json?.error === "invalid_grant") {
 }
 if (!token) die("OAuth token exchange failed: " + describeErrors(tokenRes));
 
-console.log("Uploading " + zipPath + " to Chrome Web Store item " + extensionId + " ...");
-let up = curl(["-X", "PUT", "-H", "Authorization: Bearer " + token, "-H", "x-goog-api-version: 2",
-  "-T", zipPath, apiBase + "/upload/chromewebstore/v1.1/items/" + extensionId]);
+console.log("Uploading " + zipPath + " to Chrome Web Store item " + extensionId + " (publisher " + publisherId + ") ...");
+let up = curl(["-X", "POST", "-H", "Authorization: Bearer " + token,
+  "-H", "Content-Type: application/zip",
+  "--data-binary", "@" + zipPath, apiBase + "/upload" + itemPath + ":upload"]);
+if (up.status !== 200) die("upload failed: " + describeErrors(up));
 let state = up.json?.uploadState;
-for (let i = 0; state === "IN_PROGRESS" && i < 30; i++) {
+const uploadedVersion = up.json?.crxVersion;
+for (let i = 0; state === "IN_PROGRESS" && i < 60; i++) {
   spawnSync("sleep", ["5"]);
-  up = curl(["-H", "Authorization: Bearer " + token, "-H", "x-goog-api-version: 2",
-    apiBase + "/chromewebstore/v1.1/items/" + extensionId + "?projection=DRAFT"]);
-  state = up.json?.uploadState;
+  const st = fetchStatus();
+  if (st.status !== 200) die("checking upload status failed: " + describeErrors(st));
+  state = st.json?.lastAsyncUploadState;
+  if (i === 0 || state !== "IN_PROGRESS") console.log("Upload status: " + state);
 }
-if (up.status !== 200 || state !== "SUCCESS") die("upload failed: " + describeErrors(up));
-console.log("Upload succeeded (uploadState=SUCCESS)" + (up.json?.crxVersion ? ", draft version " + up.json.crxVersion : "") + ".");
+if (state !== "SUCCEEDED") die("upload failed: uploadState=" + state + (up.json ? "; " + JSON.stringify(up.json) : ""));
+console.log("Upload succeeded (uploadState=SUCCEEDED)" + (uploadedVersion ? ", uploaded version " + uploadedVersion : "") + ".");
 
 if (opts.draft) {
   console.log("Left as a draft (--draft). Review and submit at: " + consoleUrl);
   process.exit(0);
 }
 
-const pub = curl(["-X", "POST", "-H", "Authorization: Bearer " + token, "-H", "x-goog-api-version: 2",
-  "-H", "Content-Length: 0", apiBase + "/chromewebstore/v1.1/items/" + extensionId + "/publish"]);
-const st = pub.json?.status;
-const okStates = ["OK", "ITEM_PENDING_REVIEW"];
-if (pub.status !== 200 || !Array.isArray(st) || !st.some((s) => okStates.includes(s))) {
+const publishBody = JSON.stringify({
+  publishType: "DEFAULT_PUBLISH",
+  deployInfos: [{ deployPercentage: 100 }],
+  skipReview: false,
+  blockOnWarnings: false,
+});
+const pub = curl(["-X", "POST", "-H", "Authorization: Bearer " + token,
+  "-H", "Content-Type: application/json", "--data", publishBody, apiBase + itemPath + ":publish"]);
+if (pub.status !== 200 || pub.json?.error) {
   die("submit for review failed: " + describeErrors(pub));
 }
-console.log("Submitted for review (status=" + st.join(",") + ").");
+const warnings = pub.json?.warningInfo?.warnings;
+console.log("Submitted for review (state=" + (pub.json?.state || "unknown") + ").");
+if (Array.isArray(warnings) && warnings.length) console.log("Warnings: " + JSON.stringify(warnings));
 console.log("Developer Console: " + consoleUrl);
 XI7_NODE_EOF

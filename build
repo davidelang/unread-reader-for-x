@@ -291,18 +291,30 @@ function curl(args, timeoutSec = 15) {
 function storeVersionFromApi(extensionId) {
   const creds = loadCredentials();
   if (!creds) return null;
+  const publisherId = process.env.CWS_PUBLISHER_ID || config.publisherId;
+  if (!publisherId) { warn("Chrome Web Store API: no publisherId in cws.config.json; using the public store page"); return null; }
   const tokenUrl = process.env.CWS_TOKEN_URL || "https://oauth2.googleapis.com/token";
-  const apiBase = process.env.CWS_API_BASE || "https://www.googleapis.com";
+  const apiBase = process.env.CWS_API_BASE || "https://chromewebstore.googleapis.com";
   const body = new URLSearchParams({ client_id: creds.id, client_secret: creds.secret, refresh_token: creds.refresh, grant_type: "refresh_token" }).toString();
   const t = curl(["-X", "POST", "--data", body, tokenUrl]);
   let token;
   try { token = JSON.parse(t.stdout).access_token; } catch {}
   if (!token) { warn("Chrome Web Store API: could not get an access token; using the public store page"); return null; }
-  const r = curl(["-H", "Authorization: Bearer " + token, "-H", "x-goog-api-version: 2", apiBase + "/chromewebstore/v1.1/items/" + extensionId + "?projection=DRAFT"]);
+  const r = curl(["-H", "Authorization: Bearer " + token, apiBase + "/v2/publishers/" + publisherId + "/items/" + extensionId + ":fetchStatus"]);
   try {
     const j = JSON.parse(r.stdout);
-    if (j.crxVersion && parseVersion(j.crxVersion)) return j.crxVersion;
-    warn("Chrome Web Store API: no crxVersion in response (" + JSON.stringify(j).slice(0, 200) + "); using the public store page");
+    if (j.error) { warn("Chrome Web Store API: " + (j.error.message || JSON.stringify(j.error)).slice(0, 200) + "; using the public store page"); return null; }
+    // Highest version among the published revision and any submitted (in review / staged) revision.
+    const found = [];
+    for (const [key, label] of [["publishedItemRevisionStatus", "published"], ["submittedItemRevisionStatus", "submitted"]]) {
+      for (const ch of j[key]?.distributionChannels || []) {
+        if (ch.crxVersion && parseVersion(ch.crxVersion)) found.push({ version: parseVersion(ch.crxVersion).text, label: label + (j[key].state ? " " + j[key].state : "") });
+      }
+    }
+    if (!found.length) { warn("Chrome Web Store API: no version in fetchStatus response (" + JSON.stringify(j).slice(0, 200) + "); using the public store page"); return null; }
+    found.sort((x, y) => cmpVersion(x.version, y.version));
+    const hi = found[found.length - 1];
+    return { version: hi.version, label: "Chrome Web Store " + hi.label + " (API v2)" };
   } catch { warn("Chrome Web Store API: unreadable response; using the public store page"); }
   return null;
 }
@@ -329,7 +341,7 @@ if (opts.offline) {
   candidates.push({ version: parseVersion(v).text, source: "Chrome Web Store (CWS_STORE_VERSION_OVERRIDE)" });
 } else if (extensionId) {
   const api = storeVersionFromApi(extensionId);
-  if (api) candidates.push({ version: parseVersion(api).text, source: "Chrome Web Store draft/upload (API)" });
+  if (api) candidates.push({ version: api.version, source: api.label });
   const page = storeVersionFromPage(extensionId);
   if (page) candidates.push({ version: page, source: "Chrome Web Store published listing" });
 } else {
