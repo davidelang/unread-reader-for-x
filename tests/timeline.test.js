@@ -258,6 +258,9 @@ test("settings, home path, and custom load-older hours", () => {
     retentionDays: 9,
     initialWindowHours: 4,
     sidebar: "wide",
+    filtering: true,
+    threading: true,
+    combineQuotes: true,
   });
   assert.equal(normalizeSettings({ sortOrder: "sideways", initialWindowHours: 3 }).sortOrder, "oldest");
   assert.equal(normalizeSettings({}).initialWindowHours, 6);

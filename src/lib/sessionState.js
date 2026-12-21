@@ -46,6 +46,10 @@ export function snapshotSession(state, { scrollTop = null, slim = false } = {}) 
   };
   if (!slim) {
     snapshot.posts = Array.isArray(state?.posts) ? state.posts : [];
+    // Every post loaded for this batch, including ones filtering hid, so the
+    // filtering toggle can bring them back after a reload.
+    snapshot.loadedPosts =
+      Array.isArray(state?.loadedPosts) && state.loadedPosts.length ? state.loadedPosts : snapshot.posts;
     snapshot.sessionPriorSeenIds = toArray(state?.sessionPriorSeenIds);
     snapshot.expandedQuotes = plainObject(state?.expandedQuotes);
     snapshot.expandedMedia = plainObject(state?.expandedMedia);
@@ -135,6 +139,9 @@ export function loadSession(storage) {
     scrollTop: finiteOrNull(parsed.scrollTop),
     postsIncluded: parsed.postsIncluded !== false && Array.isArray(parsed.posts),
     posts: Array.isArray(parsed.posts) ? parsed.posts.filter((post) => post && post.id != null) : [],
+    loadedPosts: Array.isArray(parsed.loadedPosts)
+      ? parsed.loadedPosts.filter((post) => post && post.id != null)
+      : null,
     sessionPriorSeenIds: Array.isArray(parsed.sessionPriorSeenIds)
       ? new Set(parsed.sessionPriorSeenIds.map(String))
       : null,

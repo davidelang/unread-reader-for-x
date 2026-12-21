@@ -41,6 +41,9 @@ export function transformTimeline({
   order = "oldest",
   now,
   retentionDays = 5,
+  filtering = true,
+  threading = true,
+  combineQuotes = true,
 }) {
   const { kept: liveRecords, removed } = pruneSeenRecords(seenRecords, now, retentionDays);
   // A snapshot taken before this session's writes is the prior-batch set.
@@ -52,11 +55,20 @@ export function transformTimeline({
       : priorSeenIds instanceof Set
         ? priorSeenIds
         : new Set(priorSeenIds);
-  const unseen = dropPriorSeen(posts, prior);
-  const deduped = dedupePlainReposts(unseen.kept, prior);
-  const kept = deduped.kept;
-  const dropped = [...unseen.dropped, ...deduped.dropped];
-  const grouped = applyAbbreviation(assembleTimeline(kept), prior);
+  let kept;
+  let dropped;
+  if (filtering === false) {
+    // Filtering off: show already-seen posts and seen plain reposts as X listed
+    // them. Quote grouping, threading, and abbreviation still run below.
+    kept = (posts || []).filter((post) => post);
+    dropped = [];
+  } else {
+    const unseen = dropPriorSeen(posts, prior);
+    const deduped = dedupePlainReposts(unseen.kept, prior);
+    kept = deduped.kept;
+    dropped = [...unseen.dropped, ...deduped.dropped];
+  }
+  const grouped = applyAbbreviation(assembleTimeline(kept, { threading, combineQuotes }), prior);
   const items = sortItems(grouped, order);
   // Record ids from the posts we kept, not only the cards we drew. A base
   // post folded into a quote group must still be remembered for the next pull.
@@ -78,6 +90,9 @@ export function extendLoadedTimeline({
   order = "oldest",
   now,
   retentionDays = 5,
+  filtering = true,
+  threading = true,
+  combineQuotes = true,
 }) {
   const posts = mergeTimelinePosts([...(existingPosts || []), ...(addedPosts || [])]);
   const result = transformTimeline({
@@ -88,6 +103,9 @@ export function extendLoadedTimeline({
     order,
     now,
     retentionDays,
+    filtering,
+    threading,
+    combineQuotes,
   });
   return { ...result, posts };
 }

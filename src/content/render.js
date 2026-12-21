@@ -722,10 +722,11 @@ const ICONS = {
   older: ["M12 7v5l3 2", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"],
   connection: ["M8 8h8v8H8z", "M12 4v4", "M12 16v4", "M4 12h4", "M16 12h4"],
   native: ["M7 7l10 10", "M17 7L7 17"],
+  advanced: ["M4 7h10", "M18 7h2", "M4 17h4", "M12 17h8", "M16 5v4", "M10 15v4"],
   testing: ["M9 3h6", "M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3", "M7.5 15h9"],
 };
 
-function iconButton(doc, { label, className, onClick, icon, disabled = false }) {
+function iconButton(doc, { label, className, onClick, icon, disabled = false, pressed = null, data = {} }) {
   return el(
     doc,
     "button",
@@ -734,8 +735,10 @@ function iconButton(doc, { label, className, onClick, icon, disabled = false }) 
       class: className,
       title: label,
       "aria-label": label,
+      "aria-pressed": pressed == null ? null : String(Boolean(pressed)),
       disabled,
       onClick,
+      ...data,
     },
     [icon === "about" ? questionIcon(doc) : svgIcon(doc, ICONS[icon])],
   );
@@ -790,7 +793,8 @@ function renderOlder(doc, state, handlers) {
 
 function statusSummary(state) {
   const statusBits = [state.statusText, state.windowLabel].filter(Boolean);
-  if (state.droppedCount > 0) statusBits.push(`Hid ${state.droppedCount} plain reposts already seen`);
+  if (!filteringOn(state)) statusBits.push("Filtering off");
+  else if (state.droppedCount > 0) statusBits.push(`Hid ${state.droppedCount} plain reposts already seen`);
   const combined = combinedQuotesLabel(state.items);
   if (combined) statusBits.push(combined);
   const threads = groupedThreadsLabel(state.items);
@@ -810,13 +814,61 @@ function sortIconFor(state) {
   return "sortOldest";
 }
 
+function filteringOn(state) {
+  return state.filtering !== false;
+}
+
+
+const ADVANCED_TOGGLES = [
+  [
+    "filtering",
+    "Filter already-seen posts",
+    "Hide posts and plain reposts you already saw. Turn off to show them again.",
+  ],
+  ["threading", "Group threads", "Group self-threads and conversations into one card."],
+  [
+    "combineQuotes",
+    "Combine quotes / replies",
+    "Combine several quotes of the same post into one group.",
+  ],
+];
+
+/** Collapsible Advanced section with the three independent display toggles. */
+function renderAdvanced(doc, state, handlers) {
+  const body = el(doc, "div", { class: "xfr-advanced-body" });
+  for (const [key, label, hint] of ADVANCED_TOGGLES) {
+    const on = state[key] !== false;
+    const input = el(doc, "input", {
+      type: "checkbox",
+      checked: on,
+      "data-xfr-advanced": key,
+    });
+    input.checked = on;
+    input.addEventListener("change", () => handlers.onSetAdvanced?.(key, input.checked));
+    body.append(
+      el(doc, "label", { class: "xfr-advanced-toggle", title: hint }, [
+        input,
+        el(doc, "span", { text: label }),
+      ]),
+    );
+  }
+  const details = el(doc, "details", { class: "xfr-details xfr-advanced" }, [
+    el(doc, "summary", { title: "Advanced", "aria-label": "Advanced", text: "Advanced" }),
+    body,
+  ]);
+  if (state.advancedOpen) details.open = true;
+  details.addEventListener("toggle", () => handlers.onAdvancedToggle?.(details.open));
+  return details;
+}
+
 function plusButton(doc, state, handlers, { compact }) {
+  const plusTitle = filteringOn(state) ? "Load next 50 unseen posts" : "Load next 50 posts";
   return el(doc, "button", {
     type: "button",
     class: compact ? "xfr-plus-pill" : "xfr-button xfr-plus",
     text: compact ? "+50" : "Load +50",
-    title: "Load next 50 unseen posts",
-    "aria-label": "Load next 50 unseen posts",
+    title: plusTitle,
+    "aria-label": plusTitle,
     disabled: state.loading,
     "data-action": "plus",
     onClick: () => handlers.onLoadMore?.(),
@@ -875,6 +927,15 @@ function renderSidebar(doc, state, handlers, testingVisible = false) {
         }),
       );
     }
+    controls.push(
+      iconButton(doc, {
+        label: "Advanced",
+        className: "xfr-icon-button xfr-advanced-button",
+        icon: "advanced",
+        data: { "data-xfr-advanced-button": "true" },
+        onClick: () => handlers.onOpenAdvanced?.(),
+      }),
+    );
     controls.push(
       iconButton(doc, {
         label: "Connection",
@@ -954,6 +1015,7 @@ function renderSidebar(doc, state, handlers, testingVisible = false) {
       }),
       onChange: (value) => handlers.onRetention(Number(value)),
     }),
+    renderAdvanced(doc, state, handlers),
     connection,
     about,
     ...(testingVisible
@@ -1140,7 +1202,9 @@ export function renderReader(root, state, handlers, options = {}) {
             : rankedResult
               ? state.statusText
               : isRankedView(state.view)
-                ? "Load +50 fetches the next ranked page. Posts you have already seen are left out."
+                ? filteringOn(state)
+                  ? "Load +50 fetches the next ranked page. Posts you have already seen are left out."
+                  : "Load +50 fetches the next ranked page, including posts you have already seen."
                 : state.watermark
                   ? "Pull unread to fetch posts since you last caught up."
                   : `The first pull loads the last ${state.initialWindowHours} hours, so it does not walk your whole history.`,

@@ -187,13 +187,13 @@ export function findSelfThreads(posts) {
  * it quotes something else. Other people's quote-posts of a thread root still
  * fold together, and the root is not also drawn as its own card.
  */
-export function assembleTimeline(posts) {
+export function assembleTimeline(posts, { threading = true, combineQuotes = true } = {}) {
   const stamped = (posts || []).map((post, index) =>
     post && !Number.isFinite(post.feedRank) ? { ...post, feedRank: index } : post,
   );
-  const groups = findReplyGroups(stamped);
+  const groups = threading === false ? [] : findReplyGroups(stamped);
   const holdBackIds = new Set(groups.flatMap((group) => group.posts.map((post) => String(post.id))));
-  const quoteItems = groupQuotePosts(stamped, { holdBackIds });
+  const quoteItems = groupQuotePosts(stamped, { holdBackIds, combine: combineQuotes !== false });
   const threadItems = groups.map((group) => ({
     type: "threadGroup",
     kind: group.kind,

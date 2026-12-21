@@ -877,3 +877,23 @@ html.xfr-lock body {
   color: var(--ink);
   font-weight: 650;
 }
+
+/* Advanced section: three independent checkbox toggles. */
+.xfr-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+
+.xfr-advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.xfr-advanced-toggle input {
+  margin: 0;
+}

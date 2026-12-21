@@ -16,7 +16,15 @@ export function normalizeSettings(input = {}) {
     ? requested
     : DEFAULT_INITIAL_WINDOW_HOURS;
   const sidebar = input.sidebar === "narrow" ? "narrow" : "wide";
-  return { sortOrder, retentionDays, initialWindowHours, sidebar };
+  // Advanced toggles, each on unless the user turned it off, and each
+  // independent of the others:
+  // - filtering: hide already-seen posts and seen plain reposts
+  // - threading: group self-threads and cross-author conversations
+  // - combineQuotes: combine several quotes of the same post into one group
+  const filtering = input.filtering !== false;
+  const threading = input.threading !== false;
+  const combineQuotes = input.combineQuotes !== false;
+  return { sortOrder, retentionDays, initialWindowHours, sidebar, filtering, threading, combineQuotes };
 }
 
 export function parseExtraHours(value) {

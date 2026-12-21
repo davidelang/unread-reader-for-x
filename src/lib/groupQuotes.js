@@ -44,11 +44,13 @@ export function groupQuotePosts(posts, options = {}) {
     else byTarget.set(targetId, [post]);
   }
 
+  const combine = options.combine !== false;
   const groupedTargets = new Set();
   for (const [targetId, comments] of byTarget) {
-    if (comments.length >= 2) groupedTargets.add(targetId);
+    if (combine && comments.length >= 2) groupedTargets.add(targetId);
   }
-  const quotedTargets = new Set(byTarget.keys());
+  // With combining off, a base post quoted in this timeframe keeps its own card.
+  const quotedTargets = combine ? new Set(byTarget.keys()) : new Set();
   const emitted = new Set();
   const items = [];
 

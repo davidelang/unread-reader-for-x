@@ -152,6 +152,8 @@ export async function collectRankedTimeline({
 /**
  * Page a ranked timeline until `targetCount` posts are new to `seenIds`,
  * the cursor ends, or `maxPages` is reached.
+ * With `includeSeen` (filtering off), every loaded post counts toward
+ * `targetCount`, including posts already in `seenIds`.
  */
 export async function collectPlusBatch({
   fetchPage,
@@ -159,8 +161,12 @@ export async function collectPlusBatch({
   targetCount = PLUS_UNSEEN_TARGET,
   maxPages = PLUS_PAGE_CAP,
   cursor = null,
+  includeSeen = false,
 }) {
   const seen = new Set(seenIds || []);
+  // Posts already counted in this batch (by any identity id), so a post that
+  // repeats on a later page is not counted twice when seen posts are included.
+  const countedIds = new Set();
   const unseen = [];
   let pages = 0;
   let bottomCursor = null;
@@ -173,9 +179,14 @@ export async function collectPlusBatch({
     for (const tweet of parsed.tweets) {
       if (unseen.length >= targetCount) break;
       const ids = identityIds(tweet);
-      if (ids.some((id) => seen.has(id))) continue;
+      if (includeSeen) {
+        if (ids.some((id) => countedIds.has(id))) continue;
+      } else if (ids.some((id) => seen.has(id))) continue;
       unseen.push(tweet);
-      for (const id of ids) seen.add(id);
+      for (const id of ids) {
+        seen.add(id);
+        countedIds.add(id);
+      }
     }
     bottomCursor = parsed.bottomCursor || null;
     if (!parsed.tweets.length) {

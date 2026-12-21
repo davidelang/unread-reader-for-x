@@ -73,6 +73,9 @@ const state = {
   batchId: null,
   sessionPriorSeenIds: null,
   posts: [],
+  // Every post loaded for the current batch, including posts that filtering
+  // hid, so turning filtering off can show them again.
+  loadedPosts: [],
   items: [],
   droppedCount: 0,
   loading: false,
@@ -86,6 +89,7 @@ const state = {
   replyNotes: {},
   focusReply: false,
   focusSidebar: null,
+  advancedOpen: false,
   caughtUp: false,
   view: "following-recent",
   rankedOrder: "ranked",
@@ -109,6 +113,11 @@ const handlers = {
   onClose: () => closeReader(),
   onPull: () => void pull(),
   onToggleSort: () => void toggleSort(),
+  onSetAdvanced: (key, enabled) => void setAdvancedOption(key, enabled),
+  onAdvancedToggle: (open) => {
+    state.advancedOpen = Boolean(open);
+  },
+  onOpenAdvanced: () => void openSidebarSection("advanced"),
   onToggleSidebar: () => void toggleSidebar(),
   onOpenLoadOlder: () => void openSidebarSection("hours"),
   onOpenConnection: () => void openSidebarSection("connection"),
@@ -535,6 +544,25 @@ async function openReader({ restore = false } = {}) {
   render();
 }
 
+function filteringEnabled() {
+  return state.settings.filtering !== false;
+}
+
+/** Source posts for re-running the pipeline (includes posts filtering hid). */
+function loadedSourcePosts() {
+  return Array.isArray(state.loadedPosts) && state.loadedPosts.length ? state.loadedPosts : state.posts;
+}
+
+/**
+ * Drop every copy of the posts filtering removed. Plain reposts share the
+ * underlying post id, so copies are matched by timeline entry (sourceId).
+ */
+function withoutDropped(posts, dropped) {
+  if (!dropped.length) return posts;
+  const keys = new Set(dropped.map((entry) => String(entry.post?.sourceId || entry.post?.id)));
+  return posts.filter((post) => !keys.has(String(post?.sourceId || post?.id)));
+}
+
 function displayOrder() {
   if (isRankedView(state.view)) return state.rankedOrder || "ranked";
   return state.settings.sortOrder;
@@ -561,7 +589,12 @@ async function restoreSavedSession(saved) {
   state.expandedQuotes = { ...saved.expandedQuotes };
   state.expandedMedia = { ...saved.expandedMedia };
   state.sessionPriorSeenIds = saved.sessionPriorSeenIds;
-  state.posts = saved.posts;
+  const loaded =
+    Array.isArray(saved.loadedPosts) && saved.loadedPosts.length >= saved.posts.length && saved.loadedPosts.length
+      ? saved.loadedPosts
+      : saved.posts;
+  state.loadedPosts = loaded;
+  state.posts = loaded;
   state.items = [];
   if (!saved.postsIncluded) {
     if (state.posts.length === 0 && saved.batchId) {
@@ -569,7 +602,10 @@ async function restoreSavedSession(saved) {
     }
     return;
   }
-  if (!state.posts.length || !state.batchId) return;
+  if (!state.posts.length || !state.batchId) {
+    if (!filteringEnabled()) state.droppedCount = 0;
+    return;
+  }
   let seenRecords = [];
   try {
     seenRecords = state.store ? await state.store.allSeen() : [];
@@ -589,11 +625,16 @@ async function restoreSavedSession(saved) {
     order: displayOrder(),
     now,
     retentionDays: state.settings.retentionDays,
+    filtering: filteringEnabled(),
+    threading: state.settings.threading !== false,
+    combineQuotes: state.settings.combineQuotes !== false,
+
   });
-  const droppedIds = new Set(result.dropped.map((entry) => String(entry.post?.id)));
-  state.posts = droppedIds.size ? state.posts.filter((post) => !droppedIds.has(String(post.id))) : state.posts;
+  state.loadedPosts = result.posts;
+  state.posts = withoutDropped(result.posts, result.dropped);
   state.items = result.items;
-  if (result.dropped.length) state.droppedCount += result.dropped.length;
+  if (!filteringEnabled()) state.droppedCount = 0;
+  else if (result.dropped.length) state.droppedCount += result.dropped.length;
 }
 
 function restoreScrollTop(scrollTop) {
@@ -606,6 +647,7 @@ function restoreScrollTop(scrollTop) {
 
 function resetLoadedSession() {
   state.posts = [];
+  state.loadedPosts = [];
   state.items = [];
   state.floor = null;
   state.until = null;
@@ -686,6 +728,11 @@ function viewState() {
     view: state.view,
     sortOrder: isRankedView(state.view) ? state.rankedOrder || "ranked" : state.settings.sortOrder,
     sidebar: state.settings.sidebar,
+    filtering: filteringEnabled(),
+    threading: state.settings.threading !== false,
+    combineQuotes: state.settings.combineQuotes !== false,
+    advancedOpen: Boolean(state.advancedOpen) || state.focusSidebar === "advanced",
+
     caughtUp: state.caughtUp,
     connectionOpen: state.focusSidebar === "connection",
     aboutOpen: state.focusSidebar === "about",
@@ -876,6 +923,8 @@ export function diagnosticEvents() {
 
 export function replaceReaderState(partial) {
   Object.assign(state, partial);
+  // Tests that replace `posts` without `loadedPosts` start from those posts.
+  if (partial && "posts" in partial && !("loadedPosts" in partial)) state.loadedPosts = partial.posts;
 }
 
 export function runSyncPath() {
@@ -966,8 +1015,8 @@ function render(reason = "render") {
   }
   if (state.focusSidebar === "hours") {
     root.querySelector('.xfr-older input[type="number"]')?.focus({ preventScroll: true });
-  } else if (state.focusSidebar === "connection" || state.focusSidebar === "about") {
-    const details = root.querySelector(state.focusSidebar === "about" ? ".xfr-about" : ".xfr-connection");
+  } else if (["connection", "about", "advanced"].includes(state.focusSidebar)) {
+    const details = root.querySelector(`.xfr-${state.focusSidebar}`);
     if (details) details.open = true;
     details?.querySelector("summary")?.focus({ preventScroll: true });
   }
@@ -1159,6 +1208,7 @@ async function fetchRanked(startCursor) {
   return collectPlusBatch({
     cursor: startCursor,
     seenIds,
+    includeSeen: !filteringEnabled(),
     fetchPage: async ({ cursor }) => {
       if (!usedFirst && cursor === (startCursor || null)) {
         usedFirst = true;
@@ -1182,12 +1232,12 @@ async function fetchRanked(startCursor) {
 
 async function loadPlusFifty() {
   if (state.loading || !isRankedView(state.view)) return;
-  const appending = state.posts.length > 0;
+  const appending = state.posts.length > 0 || loadedSourcePosts().length > 0;
   state.loading = true;
   state.caughtUp = false;
   state.topicEntries = [];
   state.errorText = "";
-  state.statusText = "Loading 50 unseen posts…";
+  state.statusText = filteringEnabled() ? "Loading 50 unseen posts…" : "Loading 50 posts…";
   render("plus");
   const watermark = state.watermark;
   const now = Date.now();
@@ -1202,7 +1252,7 @@ async function loadPlusFifty() {
     const order = state.rankedOrder === "ranked" ? "ranked" : state.rankedOrder || "ranked";
     const result = appending
       ? extendLoadedTimeline({
-          existingPosts: state.posts,
+          existingPosts: loadedSourcePosts(),
           addedPosts: collected.posts,
           seenRecords,
           batchId,
@@ -1210,6 +1260,10 @@ async function loadPlusFifty() {
           order,
           now,
           retentionDays: state.settings.retentionDays,
+          filtering: filteringEnabled(),
+          threading: state.settings.threading !== false,
+          combineQuotes: state.settings.combineQuotes !== false,
+
         })
       : transformTimeline({
           posts: collected.posts,
@@ -1219,10 +1273,15 @@ async function loadPlusFifty() {
           order,
           now,
           retentionDays: state.settings.retentionDays,
+          filtering: filteringEnabled(),
+          threading: state.settings.threading !== false,
+          combineQuotes: state.settings.combineQuotes !== false,
+
         });
     await state.store.upsertSeen(result.seenUpdates);
     state.sessionPriorSeenIds = prior;
-    state.posts = result.posts || collected.posts;
+    state.loadedPosts = result.posts || collected.posts;
+    state.posts = withoutDropped(state.loadedPosts, result.dropped);
     state.items = result.items;
     state.droppedCount = result.dropped.length;
     state.batchId = batchId;
@@ -1231,7 +1290,7 @@ async function loadPlusFifty() {
     if (collected.added === 0 && collected.stopReason === "empty") {
       state.statusText = `${rankedOperationName()} returned 0 entries.`;
     } else if (collected.added === 0 && !collected.bottomCursor) {
-      state.statusText = "No more unseen posts.";
+      state.statusText = filteringEnabled() ? "No more unseen posts." : "No more posts.";
     } else if (collected.added === 0) {
       state.statusText = "No new posts in those pages.";
     } else {
@@ -1289,12 +1348,17 @@ async function pull() {
       order: state.settings.sortOrder,
       now,
       retentionDays: state.settings.retentionDays,
+      filtering: filteringEnabled(),
+      threading: state.settings.threading !== false,
+      combineQuotes: state.settings.combineQuotes !== false,
+
     });
     if (result.pruned.length) await state.store.removeSeen(result.pruned.map((record) => record.id));
     await state.store.upsertSeen(result.seenUpdates);
     await setWatermark(session.watermark);
     state.sessionPriorSeenIds = priorSeenIds;
-    state.posts = result.posts;
+    state.loadedPosts = result.posts;
+    state.posts = withoutDropped(result.posts, result.dropped);
     state.items = result.items;
     state.droppedCount = result.dropped.length;
     state.batchId = batchId;
@@ -1395,7 +1459,7 @@ async function applyOlderWindow({ window, nextFloor, describe }) {
     const seenRecords = await state.store.allSeen();
     const now = Date.now();
     const result = extendLoadedTimeline({
-      existingPosts: state.posts,
+      existingPosts: loadedSourcePosts(),
       addedPosts: collected.posts,
       seenRecords,
       batchId: state.batchId,
@@ -1403,9 +1467,14 @@ async function applyOlderWindow({ window, nextFloor, describe }) {
       order: state.settings.sortOrder,
       now,
       retentionDays: state.settings.retentionDays,
+      filtering: filteringEnabled(),
+      threading: state.settings.threading !== false,
+      combineQuotes: state.settings.combineQuotes !== false,
+
     });
     await state.store.upsertSeen(result.seenUpdates);
-    state.posts = result.posts;
+    state.loadedPosts = result.posts;
+    state.posts = withoutDropped(result.posts, result.dropped);
     state.items = result.items;
     state.droppedCount = result.dropped.length;
     state.floor = nextFloor;
@@ -1476,8 +1545,10 @@ async function like(tweetId) {
   state.pendingLikes.add(tweetId);
   const nextLiked = !current.liked;
   const previousPosts = state.posts;
+  const previousLoadedPosts = state.loadedPosts;
   const previousItems = state.items;
   state.posts = updateLiked(state.posts, tweetId, nextLiked);
+  state.loadedPosts = updateLiked(state.loadedPosts, tweetId, nextLiked);
   state.items = updateItemsLiked(state.items, tweetId, nextLiked);
   const next = likedSnapshot(state.items, tweetId);
   const root = document.getElementById("xfr-root");
@@ -1498,6 +1569,7 @@ async function like(tweetId) {
     await runMutation(operation, (signature) => buildLikeRequest(signature, { tweetId, unlike: !nextLiked }));
   } catch (error) {
     state.posts = previousPosts;
+    state.loadedPosts = previousLoadedPosts;
     state.items = previousItems;
     const previous = likedSnapshot(previousItems, tweetId);
     patchLikeButtons(root, tweetId, {
@@ -1594,19 +1666,101 @@ async function openSidebarSection(section) {
   render("sidebar");
 }
 
+/**
+ * Re-run the pipeline on everything loaded for this batch with the current
+ * filtering setting. Returns how many posts filtering hides now.
+ */
+async function refilterLoaded() {
+  const source = loadedSourcePosts();
+  if (!source.length || !state.batchId) {
+    if (!filteringEnabled()) state.droppedCount = 0;
+    return 0;
+  }
+  let seenRecords = [];
+  try {
+    seenRecords = state.store ? await state.store.allSeen() : [];
+  } catch {
+    seenRecords = [];
+  }
+  const result = transformTimeline({
+    posts: source,
+    seenRecords,
+    batchId: state.batchId,
+    priorSeenIds: state.sessionPriorSeenIds,
+    order: displayOrder(),
+    now: Date.now(),
+    retentionDays: state.settings.retentionDays,
+    filtering: filteringEnabled(),
+    threading: state.settings.threading !== false,
+    combineQuotes: state.settings.combineQuotes !== false,
+
+  });
+  state.loadedPosts = result.posts || source;
+  state.posts = withoutDropped(state.loadedPosts, result.dropped);
+  state.items = result.items;
+  state.droppedCount = result.dropped.length;
+  return result.dropped.length;
+}
+
+function plural(count, word) {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+const ADVANCED_LABELS = {
+  filtering: "Filter already-seen posts",
+  threading: "Group threads",
+  combineQuotes: "Combine quotes / replies",
+};
+
+/**
+ * Change one Advanced toggle (filtering, threading, combineQuotes).
+ * Each is persisted in chrome.storage.local "xfr-settings" like sidebar and
+ * sortOrder, and each is independent of the other two. The current batch is
+ * rebuilt in place from the posts it loaded, without fetching or changing
+ * seen records or the caught-up watermark.
+ */
+async function setAdvancedOption(key, enabled) {
+  if (!(key in ADVANCED_LABELS)) return;
+  const next = Boolean(enabled);
+  state.settings = normalizeSettings({ ...state.settings, [key]: next });
+  await localSet({ "xfr-settings": state.settings });
+  state.advancedOpen = true;
+  const source = loadedSourcePosts();
+  await refilterLoaded();
+  const label = ADVANCED_LABELS[key];
+  if (key === "filtering" && source.length && state.batchId) {
+    if (!next) {
+      state.statusText = `${label} off. Showing all ${plural(state.loadedPosts.length, "loaded post")}, including ones already seen.`;
+    } else {
+      const hidden = state.loadedPosts.length - state.posts.length;
+      state.statusText = hidden > 0
+        ? `${label} on. Hid ${plural(hidden, "post")} already seen.`
+        : `${label} on. Already-seen posts and plain reposts are hidden.`;
+    }
+  } else {
+    state.statusText = `${label} ${next ? "on" : "off"}.`;
+  }
+  if (state.items.length) state.caughtUp = false;
+  render("advanced");
+}
+
 async function toggleSort() {
   if (isRankedView(state.view)) {
     state.rankedOrder = nextRankedOrder(state.rankedOrder);
-    if (state.posts.length && state.batchId) {
+    if (loadedSourcePosts().length && state.batchId) {
       const seenRecords = state.store ? await state.store.allSeen() : [];
       const result = transformTimeline({
-        posts: state.posts,
+        posts: loadedSourcePosts(),
         seenRecords,
         batchId: state.batchId,
         priorSeenIds: state.sessionPriorSeenIds,
         order: state.rankedOrder === "ranked" ? "ranked" : state.rankedOrder,
         now: Date.now(),
         retentionDays: state.settings.retentionDays,
+        filtering: filteringEnabled(),
+        threading: state.settings.threading !== false,
+        combineQuotes: state.settings.combineQuotes !== false,
+
       });
       state.items = result.items;
     }
@@ -1632,17 +1786,23 @@ async function setRetention(days) {
       /* ignore */
     }
   }
-  if (state.posts.length && state.batchId) {
+  if (loadedSourcePosts().length && state.batchId) {
     const seenRecords = await state.store.allSeen();
     const result = transformTimeline({
-      posts: state.posts,
+      posts: loadedSourcePosts(),
       seenRecords,
       batchId: state.batchId,
       priorSeenIds: state.sessionPriorSeenIds,
-      order: state.settings.sortOrder,
+      order: displayOrder(),
       now: Date.now(),
       retentionDays: state.settings.retentionDays,
+      filtering: filteringEnabled(),
+      threading: state.settings.threading !== false,
+      combineQuotes: state.settings.combineQuotes !== false,
+
     });
+    state.loadedPosts = result.posts || loadedSourcePosts();
+    state.posts = withoutDropped(state.loadedPosts, result.dropped);
     state.items = result.items;
     state.droppedCount = result.dropped.length;
   }
@@ -1660,6 +1820,7 @@ async function resetWatermark() {
   state.floor = null;
   state.until = null;
   state.posts = [];
+  state.loadedPosts = [];
   state.items = [];
   state.batchId = null;
   state.sessionPriorSeenIds = null;
