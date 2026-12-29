@@ -545,6 +545,11 @@ html.xfr-lock body {
   margin: 0;
 }
 
+/* Keep injected video controls attached to their video when the feed scrolls. */
+.xfr-video-frame {
+  position: relative;
+}
+
 .xfr-figure img,
 .xfr-figure video {
   display: block;

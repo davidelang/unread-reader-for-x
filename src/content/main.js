@@ -57,6 +57,7 @@ import { READER_VERSION } from "../lib/version.js";
 import { isUnpackedBuild } from "../lib/buildChannel.js";
 import { createRawBuffer, formatSelfTestReport, runSelfTest } from "../lib/selfTest.js";
 import { patchLikeButtons, patchQuietChrome, quietChromeKey, renderReader, updateReplyCounter } from "./render.js";
+import { disposeReaderVideos, removeOrphanedSpeedControllers } from "./videoCleanup.js";
 
 const state = {
   open: false,
@@ -672,7 +673,12 @@ function closeReader() {
   }
   clearReaderSession();
   document.documentElement.classList.remove("xfr-lock");
-  document.getElementById("xfr-root")?.remove();
+  const root = document.getElementById("xfr-root");
+  if (root) {
+    disposeReaderVideos(root, { close: true });
+    removeOrphanedSpeedControllers(root);
+    root.remove();
+  }
   updateToggle();
 }
 

@@ -7,6 +7,7 @@ import { isUnpackedBuild } from "../lib/buildChannel.js";
 import { biggerAvatar, formatCount, isTallMedia, linkifyParts, safeMediaUrl, statusUrl } from "../lib/text.js";
 import { sanitizeLinks } from "../lib/links.js";
 import { formatClock, formatRelative } from "../lib/time.js";
+import { disposeReaderVideos, removeOrphanedSpeedControllers, watchSpeedControllers } from "./videoCleanup.js";
 
 const SOURCE_LABEL = {
   live: "captured from X",
@@ -305,6 +306,7 @@ function cssEscape(value) {
 /** Refresh the reply counter in place so typing does not rebuild the feed. */
 export function updateReplyCounter(root, postId, text) {
   if (!root || postId == null) return;
+  removeOrphanedSpeedControllers(root);
   const textarea = root.querySelector(`textarea[data-reply-for="${cssEscape(postId)}"]`);
   const count = textarea?.parentElement?.querySelector(".xfr-reply-count");
   if (!count) return;
@@ -314,6 +316,7 @@ export function updateReplyCounter(root, postId, text) {
 
 export function patchLikeButtons(root, tweetId, { liked, likes }) {
   if (!root || tweetId == null) return;
+  removeOrphanedSpeedControllers(root);
   const selector = `[data-like-for="${cssEscape(tweetId)}"]`;
   for (const button of root.querySelectorAll(selector)) {
     button.classList.toggle("is-liked", Boolean(liked));
@@ -365,7 +368,9 @@ function renderMedia(doc, media, postId, state, handlers, imageUrl, { thumbs = f
         video.playsInline = true;
       }
       reserveMediaSize(video, item);
-      figure.append(video);
+      // Give each video its own containing block. Video Speed Controller inserts
+      // an absolutely positioned controller here and calculates its position once.
+      figure.append(el(doc, "div", { class: "xfr-video-frame" }, [video]));
     } else if (item.url || item.previewUrl) {
       const image = el(doc, "img", { src: item.url || item.previewUrl, alt: item.alt || "" });
       reserveMediaSize(image, item);
@@ -385,7 +390,7 @@ function renderMedia(doc, media, postId, state, handlers, imageUrl, { thumbs = f
         }),
       );
       figure.addEventListener("click", (event) => {
-        if (event.target.closest("button, a, video")) return;
+        if (event.target.closest("button, a, video, vsc-controller, .vsc-controller")) return;
         handlers.onToggleMedia(key);
       });
     }
@@ -601,6 +606,7 @@ function renderConnection(doc, state, handlers) {
  */
 export function patchQuietChrome(root, { signature, errorText } = {}) {
   if (!root) return false;
+  removeOrphanedSpeedControllers(root);
   let changed = false;
   const values = connectionValueText(signature);
   for (const [key, text] of Object.entries(values)) {
@@ -1162,6 +1168,7 @@ function renderTestingPanel(doc, state, handlers) {
 export function renderReader(root, state, handlers, options = {}) {
   const doc = root.ownerDocument;
   const imageUrl = options.imageUrl || safeMediaUrl;
+  disposeReaderVideos(root);
   root.replaceChildren();
   if (!root.id) root.id = "xfr-root";
   root.classList.add("xfr-root");
@@ -1218,4 +1225,6 @@ export function renderReader(root, state, handlers, options = {}) {
   const feed = el(doc, "main", { class: "xfr-feed", tabindex: "-1" }, [column]);
   root.append(sidebar, feed);
   if (testingVisible && state.testingOpen) root.append(renderTestingPanel(doc, state, handlers));
+  removeOrphanedSpeedControllers(root);
+  if (root.querySelector("video")) watchSpeedControllers(root);
 }
