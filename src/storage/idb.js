@@ -15,6 +15,9 @@ const LEGACY_MIGRATION_KEY = "legacySeenMigratedFrom";
  * without putting thousands of ids in chrome.storage.
  * Transactions stay open only while requests are issued synchronously.
  */
+const reopeners = new WeakMap();
+const REOPEN_TIMEOUT_MS = 10000;
+
 export async function openReaderDb({
   indexedDB: factory = globalThis.indexedDB,
   name = DB_NAME,
@@ -26,6 +29,9 @@ export async function openReaderDb({
     } catch {
       // A failed copy must not stop the reader; it is retried on the next open.
     }
+  }
+  if (db && typeof db === "object") {
+    reopeners.set(db, () => openReaderDb({ indexedDB: factory, name }));
   }
   return db;
 }
@@ -160,38 +166,206 @@ function transactionDone(tx) {
   });
 }
 
-export function createIdbStore(db) {
+function closeQuietly(conn) {
+  try {
+    conn?.close?.();
+  } catch {
+    /* the connection is already unusable */
+  }
+}
+
+function isClosedConnectionError(error) {
+  return (
+    error?.name === "InvalidStateError" ||
+    /database connection is closing|database connection is closed/i.test(String(error?.message || ""))
+  );
+}
+
+function recoveryError(cause) {
+  const detail = cause?.message || (cause ? String(cause) : "unknown error");
+  return new Error(
+    "Could not reconnect to the saved seen-post database. This did not remove your saved history. " +
+      "Try again, or reload this tab if it keeps failing. (" + detail + ")",
+    { cause },
+  );
+}
+
+function listen(conn, type, handler) {
+  if (typeof conn.addEventListener === "function") {
+    conn.addEventListener(type, handler);
+    return () => conn.removeEventListener?.(type, handler);
+  }
+  const key = "on" + type;
+  const previous = conn[key];
+  const wrapped = function (event) {
+    if (typeof previous === "function") previous.call(this, event);
+    handler(event);
+  };
+  conn[key] = wrapped;
+  return () => {
+    if (conn[key] === wrapped) conn[key] = previous || null;
+  };
+}
+
+export function createIdbStore(initialDb, { reopen } = {}) {
+  let db = initialDb;
+  let recovering = false;
+  let waiting = [];
+  let detach = () => {};
+  const openAgain =
+    reopen || (initialDb && typeof initialDb === "object" ? reopeners.get(initialDb) : null);
+
+  function drop() {
+    const old = db;
+    db = null;
+    detach();
+    detach = () => {};
+    return old;
+  }
+
+  function attach(conn) {
+    const cleanup = [
+      listen(conn, "close", () => {
+        if (db === conn) drop();
+      }),
+      listen(conn, "versionchange", () => {
+        if (db === conn) closeQuietly(drop());
+      }),
+    ];
+    detach = () => {
+      for (const fn of cleanup) fn();
+    };
+  }
+
+  function finish(tx, storeName, issue) {
+    const getResult = issue(tx.objectStore(storeName));
+    const done = transactionDone(tx);
+    return getResult ? done.then(getResult) : done;
+  }
+
+  function openWithTimeout() {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        settled = true;
+        reject(new Error("Opening the database timed out after 10 seconds."));
+      }, REOPEN_TIMEOUT_MS);
+      Promise.resolve()
+        .then(() => openAgain())
+        .then(
+          (conn) => {
+            if (settled) {
+              closeQuietly(conn);
+              return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            if (!conn || typeof conn.transaction !== "function") {
+              reject(new Error("The browser returned no database connection."));
+            } else {
+              resolve(conn);
+            }
+          },
+          (error) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+    });
+  }
+
+  function startRecovery() {
+    recovering = true;
+    openWithTimeout().then(
+      (conn) => {
+        db = conn;
+        attach(conn);
+        const batch = waiting;
+        waiting = [];
+        recovering = false;
+        // Issue waiting operations in their original order before other callers run.
+        for (const item of batch) {
+          try {
+            if (db !== conn) throw recoveryError(new Error("The database connection is closing."));
+            let tx;
+            try {
+              tx = conn.transaction(item.storeName, item.mode);
+            } catch (error) {
+              if (!isClosedConnectionError(error)) throw error;
+              closeQuietly(drop());
+              throw recoveryError(error);
+            }
+            item.resolve(finish(tx, item.storeName, item.issue));
+          } catch (error) {
+            item.reject(error);
+          }
+        }
+      },
+      (cause) => {
+        const batch = waiting;
+        waiting = [];
+        recovering = false;
+        const error = recoveryError(cause);
+        for (const item of batch) item.reject(error);
+      },
+    );
+  }
+
+  function run(storeName, mode, issue) {
+    if (!openAgain) return finish(db.transaction(storeName, mode), storeName, issue);
+    const defer = () =>
+      new Promise((resolve, reject) => {
+        waiting.push({ storeName, mode, issue, resolve, reject });
+        if (!recovering) startRecovery();
+      });
+    if (recovering || !db) return defer();
+    let tx;
+    try {
+      tx = db.transaction(storeName, mode);
+    } catch (error) {
+      if (!isClosedConnectionError(error)) throw error;
+      // No transaction was created, so the operation is safe to retry once.
+      closeQuietly(drop());
+      return defer();
+    }
+    return finish(tx, storeName, issue);
+  }
+
+  if (openAgain && db) attach(db);
+
   return {
     allSeen() {
-      const tx = db.transaction("seen", "readonly");
-      const request = tx.objectStore("seen").getAll();
-      return transactionDone(tx).then(() => request.result || []);
+      return run("seen", "readonly", (store) => {
+        const request = store.getAll();
+        return () => request.result || [];
+      });
     },
     upsertSeen(records) {
       if (!records || records.length === 0) return Promise.resolve();
-      const tx = db.transaction("seen", "readwrite");
-      const store = tx.objectStore("seen");
-      for (const record of records) {
-        if (record && record.id != null) store.put(record);
-      }
-      return transactionDone(tx);
+      return run("seen", "readwrite", (store) => {
+        for (const record of records) {
+          if (record && record.id != null) store.put(record);
+        }
+      });
     },
     removeSeen(ids) {
       if (!ids || ids.length === 0) return Promise.resolve();
-      const tx = db.transaction("seen", "readwrite");
-      const store = tx.objectStore("seen");
-      for (const id of ids) store.delete(id);
-      return transactionDone(tx);
+      return run("seen", "readwrite", (store) => {
+        for (const id of ids) store.delete(id);
+      });
     },
     getMeta(key) {
-      const tx = db.transaction("meta", "readonly");
-      const request = tx.objectStore("meta").get(key);
-      return transactionDone(tx).then(() => (request.result ? request.result.value : undefined));
+      return run("meta", "readonly", (store) => {
+        const request = store.get(key);
+        return () => (request.result ? request.result.value : undefined);
+      });
     },
     setMeta(key, value) {
-      const tx = db.transaction("meta", "readwrite");
-      tx.objectStore("meta").put({ key, value });
-      return transactionDone(tx);
+      return run("meta", "readwrite", (store) => {
+        store.put({ key, value });
+      });
     },
   };
 }

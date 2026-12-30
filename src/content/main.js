@@ -574,6 +574,12 @@ function displayOrder() {
  * tab (or a later pull) marked seen in IndexedDB meanwhile are dropped, the
  * same way a fresh pull would drop them. The mode never changes here.
  */
+function isFetchProgress(text) {
+  return typeof text === "string" && (
+    /^(Fetching Following · page \d+|Requesting Following · .*|Scanning X's scripts for the Following query…|That signature was rejected\. Scanning X's scripts…|Pulling unread posts…|Loading 50 (?:unseen )?posts…)$/.test(text)
+  );
+}
+
 async function restoreSavedSession(saved) {
   resetLoadedSession();
   state.view = saved.view;
@@ -584,7 +590,9 @@ async function restoreSavedSession(saved) {
   state.bottomCursor = saved.bottomCursor;
   state.caughtUp = saved.caughtUp;
   state.droppedCount = saved.droppedCount;
-  state.statusText = saved.statusText;
+  state.statusText = isFetchProgress(saved.statusText)
+    ? "The previous load was interrupted. Pull or load again to continue."
+    : saved.statusText;
   state.errorText = "";
   state.loading = false;
   state.expandedQuotes = { ...saved.expandedQuotes };
@@ -1388,6 +1396,7 @@ async function pull() {
     state.scrollToTop = true;
   } catch (error) {
     state.errorText = error instanceof Error ? error.message : "Pull failed.";
+    state.statusText = "Pull failed. Try pulling unread posts again.";
   } finally {
     state.loading = false;
     render("pull");
@@ -1491,6 +1500,7 @@ async function applyOlderWindow({ window, nextFloor, describe }) {
     }
   } catch (error) {
     state.errorText = error instanceof Error ? error.message : "Could not load older posts.";
+    state.statusText = "Could not load older posts. Try again.";
   } finally {
     state.loading = false;
     render("load-older");
